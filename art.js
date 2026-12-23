@@ -71,6 +71,12 @@ const Art = (() => {
         rect(i+2,y,1,4,gold); rect(i+2,y+6,1,4,white);
       }
     }
+    if (type==='spade') {
+      rect(11,1,4,2); rect(14,2,2,4); rect(10,3,2,3); rect(11,5,4,2);
+      for(let i=0;i<7;i++) rect(5+i,11-i,2,2,gold);
+      rect(3,9,4,6); rect(2,11,7,4); rect(1,13,5,4);
+      rect(7,12,3,2,'#ab946e'); rect(3,15,4,1,'#ab946e');
+    }
     if (type==='map') {
       for(let i=1;i<17;i++) {
         const y=i<6?5-i*.5:i<11?2+(i-6)*.5:4-(i-11)*.5;

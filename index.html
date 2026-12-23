@@ -11,12 +11,16 @@
   <script defer src="units.js"></script>
   <script defer src="art.js"></script>
   <script defer src="weather.js"></script>
+  <script defer src="terrain.js"></script>
+  <script defer src="cover.js"></script>
+  <script defer src="battlefield.js"></script>
   <script defer src="game.js"></script>
   <script defer src="deployment.js"></script>
 </head>
 <body>
 <main id="game" class="desert">
   <canvas id="field" aria-label="Battlefield. Drag troops to reposition them or drag a flag to move the whole army."></canvas>
+  <div id="light" aria-hidden="true"></div>
   <canvas id="weather" aria-hidden="true"></canvas>
   <header>
     <h1><canvas data-art="crest" width="32" height="32"></canvas><span>Blood</span>Field</h1>
@@ -27,7 +31,10 @@
           <span id="blue-alive" aria-label="Blue troops">24</span>
           <div class="bar"><div></div></div>
         </div>
-        <time id="timer">00:00</time>
+        <div id="clock" title="12 seconds per battlefield day at 1x">
+          <span><i></i><b id="day">Day 1</b></span>
+          <time id="timer">06:00</time>
+        </div>
         <div class="side red">
           <canvas data-art="shield" width="18" height="21"></canvas>
           <span id="red-alive" aria-label="Red troops">24</span>
@@ -38,6 +45,7 @@
         <button id="map" aria-label="Choose battlefield" aria-haspopup="dialog">
           <canvas data-art="map" width="18" height="18"></canvas><span>Dustfall Desert</span><i class="arrow"></i>
         </button>
+        <button id="works" aria-expanded="false" aria-controls="workshop"><canvas width="18" height="18" data-art="spade"></canvas><span>Cover</span><i class="arrow"></i></button>
         <button id="wind" title="Toggle sandstorm" aria-label="Sandstorm" aria-pressed="true"><canvas data-art="wind" width="18" height="18"></canvas></button>
       </div>
     </div>
@@ -47,6 +55,18 @@
       <button id="fullscreen" aria-label="Enter fullscreen" title="Fullscreen (F)"><canvas width="18" height="18"></canvas></button>
     </nav>
   </header>
+  <section id="conditions" aria-label="Field conditions">
+    <strong id="climate">Sandstorm</strong>
+    <span id="visibility"></span>
+    <span id="accuracy"></span>
+  </section>
+  <section id="workshop" class="steel" hidden aria-label="Place cover">
+    <div><strong>Place cover</strong><button id="close-works" aria-label="Close cover menu">×</button></div>
+    <p>Pick a defense, then tap the field. Units inside gain a shield. Each side can place six.</p>
+    <button data-work="1"><b>Trench</b><span>58% less ranged damage</span></button>
+    <button data-work="2"><b>Sandbags</b><span>42% less ranged damage</span></button>
+    <div><button id="undo">Undo last</button><button id="clear-works">Clear cover</button></div>
+  </section>
 
   <section id="dock" aria-label="Battle controls">
     <section class="army blue steel" aria-label="Blue Army"></section>
@@ -67,13 +87,13 @@
   <section id="editor" class="steel" hidden aria-label="Edit army"></section>
   <div id="outcome" class="steel" role="status" hidden>
     <canvas width="18" height="21"></canvas>
-    <div><h2></h2><p></p></div>
+    <div><h2></h2><p></p><p id="losses"></p></div>
   </div>
   <dialog class="steel" id="maps" aria-labelledby="map-title">
     <form method="dialog"><button aria-label="Close">×</button></form>
     <h2 id="map-title">Choose battlefield</h2>
     <div class="map-list">
-      <button data-map="desert" aria-pressed="true"><img src="assets/desert.png" alt="">Dustfall Desert</button>
+      <button data-map="desert" aria-pressed="true"><img src="assets/dustfall.png" alt="">Dustfall Desert</button>
       <button data-map="meadow" aria-pressed="false"><img src="assets/meadow.png" alt="">Test Ground</button>
     </div>
   </dialog>
@@ -84,7 +104,10 @@
     <p><b>Choose a formation.</b> Open Ranks on either side. Applying a formation replaces that army’s custom positions.</p>
     <p><b>Deploy.</b> Drag a soldier, Shift-drag its group or drag a flag to move an army. You can also select a unit or use the move icon on its card, then tap a destination on your half. Escape cancels selection.</p>
     <p><b>Fight.</b> Start the battle and watch both sides fight automatically. Reset restores your deployment. Reset in setup returns to default armies.</p>
-    <p>Choose terrain above the field. The wind button toggles the desert sandstorm. Weather and scenery are visual only.</p>
+    <p><b>Cover.</b> Open Cover and tap to place a trench or sandbags. A blue shield means protection from shots and sand. Ranged troops hold cover briefly. Both sides can use it.</p>
+    <p><b>Desert.</b> Wind shortens sight and spoils aim. Deep pits and collapsing dunes kill. Toggle the storm with the wind button. Test Ground has stable terrain.</p>
+    <p><b>Nightfall.</b> A day lasts 12 seconds at 1x. Darkness makes ranged attacks harder on either map.</p>
+    <p><b>Morale.</b> An exclamation mark means panic. Troops seek cover or fall back. Golems, tanks and walkers never panic. Wounded soldiers may lose limbs or crawl for their home edge. Escapees leave the fight alive.</p>
     <div class="shortcuts"><span><kbd>Space</kbd> Start / Pause</span><span><kbd>R</kbd> Reset</span><span><kbd>M</kbd> Sound</span></div>
   </dialog>
   <p id="error" role="alert" hidden></p>

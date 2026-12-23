@@ -227,10 +227,7 @@ function point(e) {
   const bounds=canvas.getBoundingClientRect();
   const sx=(e.clientX-bounds.left)*canvas.width/bounds.width;
   const sy=(e.clientY-bounds.top)*canvas.height/bounds.height;
-  const x=sx-cx, y=sy-cy;
-  if(!portrait) return {sx,sy,x,y:2*y};
-  const det=.27*.27+.963*.963;
-  return {sx,sy,x:(x*.27-y*.963/.66)/det,y:(x*.963+y*.27/.66)/det};
+  return unproject(sx,sy);
 }
 
 function pick(p,group) {
@@ -252,7 +249,9 @@ function pick(p,group) {
 
 function beginMove(e) {
   if(phase!=='setup' || e.button!==0 || !e.isPrimary || drag) return;
-  const p=point(e), hit=pick(p,e.shiftKey);
+  const p=point(e);
+  if(building) { placeWork(p); return; }
+  const hit=pick(p,e.shiftKey);
   if(selection.length && !hit.some(a=>selection.includes(a))) {
     if((p.x>0)!==!!selection[0].side) { clearSelection(); return; }
     const x=selection.reduce((sum,a)=>sum+a.x,0)/selection.length;
@@ -269,6 +268,7 @@ function beginMove(e) {
 function previewMove(e) {
   if(phase!=='setup') return;
   const p=point(e);
+  if(building) { previewWork(p); return; }
   if(!drag) {
     if(!selection.length && e.pointerType!=='touch') {
       hovering=pick(p,e.shiftKey);
@@ -341,14 +341,14 @@ function setupDeployment() {
   canvas.addEventListener('pointermove',previewMove);
   canvas.addEventListener('pointerup',endMove);
   canvas.addEventListener('pointercancel',clearSelection);
-  canvas.addEventListener('pointerleave',()=>{ hovering=[]; });
+  canvas.addEventListener('pointerleave',()=>{ hovering=[]; ghost=null; });
   document.addEventListener('pointerdown',e=>{
     if(!editor.contains(e.target) && !owner?.contains(e.target)) closeEditor();
     if(e.target!==canvas && selection.length) clearSelection();
   },true);
   document.addEventListener('keydown',e=>{
     if(dialogs.some(d=>d.open)) return;
-    if(e.key==='Escape') { closeEditor(); clearSelection(); }
+    if(e.key==='Escape') { stopBuilding(); closeEditor(); clearSelection(); }
     if(selection.length && !drag && e.key.startsWith('Arrow')) {
       const [dx,dy]={ArrowUp:[0,-6],ArrowDown:[0,6],ArrowLeft:[-6,0],ArrowRight:[6,0]}[e.key];
       const keep=selection;

@@ -7,6 +7,7 @@ const Troops = (() => {
   const palette = {
     iron: ['e6ebe6','bfcada','75849a'], steel: ['adb9c2','7c8995','545c6b'],
     bright: ['fffcdf','e9eff1','c5d4d9'], mail: ['6d7879','46525d','2f3743'],
+    wound: ['932637','6b1926','46151d'],
     black: ['322e32','212029','14141a'], leather: ['966341','6b412b','4b2b23'],
     oak: ['dda45a','a96933','784128'], gold: ['ffeba0','ffc34a','bc7928'],
     skin: ['f8d19c','efb97b','bf7948'], mane: ['573429','37232a','211b1e'],
@@ -19,7 +20,9 @@ const Troops = (() => {
   };
   const poses = new Map();
 
-  function render(team, kind, gait, attack, view) {
+  // A wounded rider retains the uniform but leaves the horse to crawl.
+  const ARM=1, LEG=2, HEAD=4;
+  function render(team, kind, gait, attack, view, wound, crawling, detached=0) {
     const image = document.createElement('canvas');
     image.width = image.height = size;
     const ctx = image.getContext('2d');
@@ -58,13 +61,16 @@ const Troops = (() => {
     const cloth = team ? 'red' : 'blue', trim = team ? 'wine' : 'navy';
     const dragoon = kind === 5, mounted = kind === 2 || dragoon;
     const gunner = kind === 3 || dragoon, archer = kind === 1, crossbow = kind === 4;
+    const mage=kind===6 || kind===9;
+    const lostArm=wound&ARM, lostLeg=wound&LEG, lostHead=wound&HEAD;
+    const pants=mounted?'leather':mage?trim:'olive';
     const bob = gait === 2 || gait === 4 ? 1 : 0;
     const stride = gait === 1 ? 1.5 : gait === 3 ? -1.5 : 0;
-    let ox = 0, oz = 0, scale = 1;
+    let ox = 0, oy = 0, oz = 0, scale = 1;
 
     // Width, breadth and height are measured from the lower corner.
     function box(x, y, z, w, b, h, paint) {
-      const x0=ox+x*scale, x1=x0+w*scale, near=y*scale, far=near+b*scale;
+      const x0=ox+x*scale, x1=x0+w*scale, near=oy+y*scale, far=near+b*scale;
       const floor=oz+z*scale, top=floor+h*scale;
       const front=s>0?x1:x0;
       const [light,mid,shade] = palette[paint];
@@ -111,8 +117,12 @@ const Troops = (() => {
       for (let leg=0; leg<2; leg++) {
         const x=mounted ? 0 : (leg ? stride : -stride);
         const y=mounted ? (leg ? 3.5 : -6.5) : (leg ? 0.5 : -3.5);
+        if (leg===0 && lostLeg) {
+          box(-1.5,y,3+bob,3,3,1.5,'wound');
+          continue;
+        }
         box(x-1.6,y,0,4,3,2.6,'black');
-        box(x-1.6,y,1.5,3,3,3.6+bob,mounted?'leather':'olive');
+        box(x-1.6,y,1.5,3,3,3.6+bob,pants);
       }
       if (!mounted) oz+=bob;
       if (attack) ox+=gunner?-0.7:1.3;
@@ -121,8 +131,14 @@ const Troops = (() => {
       box(-3,-4,6,6.5,8,1.4,'leather');
       box(3,-1,6,1,2,1.5,'brass');
       box(-4,-3.5,4,1.4,7,7,cloth);
-      box(0,-4.5,7,3,9,3,trim);
-      box(-1,-5,9,4,10,2,cloth);
+      if (lostLeg) box(-3,-4,3,3,1,2,'wound');
+      if (lostArm) {
+        box(0,3,7,3,2,4,trim);
+        box(-1,-4,9,4,1,2,'wound');
+      } else {
+        box(0,-4.5,7,3,9,3,trim);
+        box(-1,-5,9,4,10,2,cloth);
+      }
     }
 
     function faceMask() {
@@ -184,6 +200,7 @@ const Troops = (() => {
         box(-7,-3+n*1.5,12,1,1,5+n%2,'oak');
         box(-7.5,-3+n*1.5,16+n%2,1.5,1,2,'bright');
       }
+      if (lostArm) oy=7;
       box(1,-5,7,4,2,2,'leather');
       box(4,-4.5,8,7,2.5,2,'skin');
       for (let h=-7;h<=7;h++) {
@@ -198,6 +215,7 @@ const Troops = (() => {
     }
 
     function arbalest() {
+      if (lostArm) oy=7;
       box(1,-5,7,4,2.5,2.3,'leather');
       box(4,-4,8,5,2,2,'muzzle');
       box(3,-4,9,11,3,2,'oak');
@@ -218,6 +236,7 @@ const Troops = (() => {
       box(-7,-4.2,10,3,8.4,2,cloth);
       box(-7,-4.6,12,3,9.2,2.6,'muzzle');
       box(-7.1,-1,7,1,2,3,'brass');
+      if (lostArm) oy=7;
       box(-2,-5.7,6,5,3,5,cloth);
       box(3,-5,8,5,2,2,'muzzle');
       // Lower from a diagonal carry to the aim line. The longer barrel,
@@ -259,6 +278,7 @@ const Troops = (() => {
         if (attack) box(7,2,7,1.5,2,6,'brass');
         else box(4.6,1.7,10,5.5,2,1.5,'brass');
       }
+      if (lostArm) return;
       // Trench shield with a steel rim and the unit's chevron.
       ox-=.8;
       box(-1,-5,7,4,2,3,'steel');
@@ -270,13 +290,106 @@ const Troops = (() => {
       ox+=.8;
     }
 
-    if (kind>=6) {
+    // The head is a submodel shared by upright, prone and detached poses.
+    function head() {
+      if (mage) {
+        const fire=kind===9, glow=fire?'ember':'aether';
+        box(-4,-4,11,8,8,6,'black');
+        for (const y of [-2.8,1.2]) box(4,y,13,1,1.7,1.5,glow);
+        box(1,-3.5,10,3.5,7,2,'mail');
+        if (fire) {
+          box(-5,-4.5,12,7,9,6,trim);
+          box(-4,-4,16,9,8,3,cloth);
+          box(-4.5,-4.5,17,9,9,1,'brass');
+          for (const x of [-3,0,3]) {
+            box(x,-1.5,18,2,3,3,'ember');
+            box(x-1,-1,20,2,2,x===0?4:2,'gold');
+          }
+        } else {
+          box(-6,-6,16,12,12,2,'mail');
+          box(-5,-4,18,8,8,3,cloth);
+          box(-5,-4.1,18,8,8.2,1,'brass');
+          box(-6,-3,21,6,6,2,trim);
+          box(-8,-2,23,5,4,2,cloth);
+          box(-10,-1,24,3,2,2,'steel');
+          box(-1,-4.5,18,2,1,2,glow);
+        }
+      } else if (archer || crossbow) hood();
+      else helmet();
+    }
+
+    function prone() {
+      // Plant one elbow, reach with the other, then draw the opposite
+      // knee up under the hip. All poses are built flat on the ground.
+      const lift=bob*.7, pull=(gait===2?1:gait===4?-1:0);
+      for (const side of [-1,1]) {
+        const bend=side*stride;
+        if (side<0 && lostLeg) {
+          box(-7,-4,1,3,3,2,'leather');
+          box(-8,-4,1,1,3,2,'wound');
+        } else {
+          const knee=-9+bend, spread=side*(2.3+Math.max(bend,0));
+          box(knee,spread-1.5,.6,-4-knee,3,3,pants);
+          box(knee-4,spread-1.5,.1,5,3,2.3,'leather');
+          box(knee-6,spread-1.5,.1,3,3,3,'black');
+        }
+        if (side<0 && lostArm) {
+          box(0,-5,1.5+lift,3,2,2,trim);
+          box(1,-5.5,1.5+lift,2,1,2,'wound');
+        } else {
+          const elbow=5-bend*2;
+          const y=side*(6.5+bend*.6);
+          box(0,side*4-1.5,1+lift,4,3,3,cloth);
+          box(1,y-1.5,.2,elbow+1,3,2.8,trim);
+          box(elbow,y-1.5,.1,6,3,2,'leather');
+          box(elbow+5,y-1.5,.1,3,3,1.8,mage?'brass':'muzzle');
+        }
+      }
+      box(-6,-3.5,.6,10,7,3.6+lift,trim);
+      box(-5,-3.5,2,9,7,2.7+lift,cloth);
+      box(-4,-3.7,.6,2,7.4,4.5+lift,'leather');
+      box(-4,0,4.8+lift,2,1.3,.8,'brass');
+      if (gunner) box(-3,-2.8,4.4+lift,4,5.6,1.6,'olive');
+      if (lostHead) {
+        box(4,-1.5,1,1.4,3,2.4,'wound');
+      } else {
+        scale=mage ? .65 : .74;
+        ox=6+pull*.55;
+        oz=.2+lift-10*scale;
+        head();
+      }
+    }
+
+    function detachedPart() {
+      if (detached===HEAD) head();
+      else if (detached===LEG) {
+        box(-1.6,-1.5,0,4,3,2.6,'black');
+        box(-1.6,-1.5,1.5,3,3,4,pants);
+        box(-1,-1,5.4,2,2,1,'wound');
+      } else {
+        box(-4,-1.5,2,4,3,3,cloth);
+        box(-1,-1.5,2,3.5,3,2.5,'leather');
+        box(2,-1.5,2,2.5,3,2.5,mage?'brass':'muzzle');
+        box(-5,-1,2.5,1,2,2,'wound');
+      }
+    }
+
+    if (detached) detachedPart();
+    else if (crawling) prone();
+    else if (kind>=6 && !(mage && wound)) {
       drawSpecial({kind,box,gait,attack,view,cloth,trim,bob,stride});
     } else {
       uniform();
-      if (archer || crossbow) hood();
-      else helmet();
-      if (archer) bow();
+      if (lostHead) box(-1.5,-1.5,10.5,3,3,1.5,'wound');
+      else head();
+      if (mage) {
+        box(-4,-3.5,3,7.5,7,3.5,trim);
+        box(1,2,8,8,2.5,2.5,'leather');
+        box(8,2,2,2,2,17,'oak');
+        box(7,1,18,4,4,2,'brass');
+        box(7,1,20,4,4,4,kind===9?'ember':'aether');
+        if (!lostArm) box(1,-5,7,5,2.5,3,'brass');
+      } else if (archer) bow();
       else if (crossbow) arbalest();
       else if (gunner) rifle();
       else guard();
@@ -291,10 +404,33 @@ const Troops = (() => {
     return image;
   }
 
-  function pose(team, kind, gait=0, attack=false, view=0) {
-    const key=[team,kind,gait,attack,view].join();
-    if (!poses.has(key)) poses.set(key,render(team,kind,gait,attack,view));
+  function pose(team, kind, gait=0, attack=false, view=0, wound=0, crawling=false) {
+    if (kind===7 || kind===8 || kind===10 || kind===11) {
+      wound=0;
+      crawling=false;
+    }
+    if (wound&HEAD) gait=0;
+    if (crawling || (wound&HEAD)) attack=false;
+    const key=[team,kind,gait,attack,view,wound,crawling].join();
+    if (!poses.has(key)) poses.set(key,render(team,kind,gait,attack,view,wound,crawling));
     return poses.get(key);
+  }
+
+  const parts = new Map();
+  function part(team, kind, bit) {
+    const key=[team,kind,bit].join();
+    if (parts.has(key)) return parts.get(key);
+    const source=render(team,kind,0,false,0,0,false,bit);
+    const {left,top,w,h}=frame(source);
+    const image=document.createElement('canvas');
+    image.width=image.height=16;
+    const ctx=image.getContext('2d');
+    ctx.imageSmoothingEnabled=false;
+    const scale=Math.min(1,16/Math.max(w,h));
+    const width=Math.round(w*scale), height=Math.round(h*scale);
+    ctx.drawImage(source,left,top,w,h,Math.floor((16-width)/2),Math.floor((16-height)/2),width,height);
+    parts.set(key,image);
+    return image;
   }
 
   // Frame each silhouette once. Tiny infantry and large vehicles both
@@ -329,5 +465,5 @@ const Troops = (() => {
       Math.round((canvas.height-h*zoom)/2),Math.round(w*zoom),Math.round(h*zoom));
     ctx.restore();
   }
-  return {pose, portrait, origin, ground};
+  return {pose, part, portrait, origin, ground};
 })();

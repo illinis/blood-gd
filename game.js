@@ -18,7 +18,7 @@ const roster = [...defaults,...defaults];
 const formations = ['Ranks','Line','Wedge','Column'];
 const shapes = [0,0];
 const sides = ['Blue','Red'];
-const header = 40, stride = 12, lengthInFloats = header+120*stride;
+const header = 64, stride = 24, lengthInFloats = 43058;
 const slot = j => header+j*stride;
 const rate = 30;
 const maps = $('#maps'), fieldWeather = $('#weather');
@@ -52,6 +52,12 @@ function deploy() {
   state.set(roster);
   state[24] = 1 + Math.floor(Math.random()*65535);
   state.set(shapes,30);
+  state[33]=Number($('#game').classList.contains('desert'));
+  state[34]=Number($('#wind').getAttribute('aria-pressed')==='true');
+  // Keep the starting relief stable while editing the roster.
+  state[50]=137;
+  syncWorks();
+  fragments.length=traces.length=0;
   simulate(0);
   actors.length = dust.length = 0;
   elapsed = 0;
@@ -59,7 +65,7 @@ function deploy() {
   for (let j=0;j<state[25];j++) {
     const i=slot(j), side=state[i+4], kind=state[i+5];
     const key=kind+'-'+numbers[side*12+kind]++;
-    actors.push({i,side,kind,key,x:state[i],y:state[i+1],dir:side?-1:1,view:0,moving:false});
+    actors.push({i,side,kind,key,x:state[i],y:state[i+1],dir:side?-1:1,view:0,moving:false,wound:0,status:0});
   }
   restorePositions();
   setPhase('setup');
@@ -69,6 +75,7 @@ function setPhase(next) {
   phase=next;
   const locked=phase!=='setup';
   $('#map').disabled=locked;
+  if(locked) stopBuilding();
   if(locked) { closeEditor(); clearSelection(); }
   $('#game').classList.toggle('playing',phase!=='setup');
   const [label,art] = {
@@ -84,15 +91,14 @@ function setPhase(next) {
 
 function updateHUD() {
   const alive=Array(24).fill(0);
-  for (const actor of actors) if (state[actor.i+2]>0) alive[actor.side*12+actor.kind]++;
+  for (const actor of actors) if (state[actor.i+2]>0 && actor.status!==3) alive[actor.side*12+actor.kind]++;
   updatePanels(alive);
   health.forEach((group,t)=>{
     group.querySelector('span').textContent=state[27+t];
     const total=t?state[25]-state[32]:state[32];
     group.querySelector('.bar div').style.width=(state[27+t]*100/total)+'%';
   });
-  const secs=Math.floor(state[26]/rate);
-  $('#timer').textContent=[Math.floor(secs/60),secs%60].map(v=>String(v).padStart(2,'0')).join(':');
+  updateSky();
 }
 
 function tone(hz,duration=.09,volume=.045,wave='triangle',delay=0) {
@@ -122,8 +128,10 @@ function finish(result) {
   Art.icon(icon,'shield',win);
   icon.hidden=win===2;
   $('#outcome h2').textContent=win===2?'Draw':sides[win]+' Army wins!';
-  const count=state[27+win];
-  $('#outcome p').textContent=win===2?'Both armies fell':count+' survivor'+(count===1?'':'s')+' in '+$('#timer').textContent;
+  const count=win===2?0:state[27+win];
+  $('#outcome p').textContent=(win===2?'Both armies withdrew or fell':count+' left standing')+' · '+$('#day').textContent+' · '+$('#timer').textContent;
+  $('#losses').textContent=(state[33]?'Lost to sand   '+state[40]+' blue · '+state[41]+' red\n':'')+
+    'Escaped   '+state[42]+' blue · '+state[43]+' red';
   [330,415,494,660].forEach((hz,i)=>tone(hz,.45,.06,'triangle',i*.11));
 }
 
@@ -135,21 +143,27 @@ function step() {
     const {i,kind}=actor, x=state[i], y=state[i+1];
     actor.moving=Math.abs(actor.x-x)+Math.abs(actor.y-y)>.4;
     actor.x=x; actor.y=y;
-    if (tick===state[i+9]) {
+    rememberInjury(actor,tick);
+    if (tick===state[i+9] && state[i+16]!==5) {
       hit=true;
       for(let n=0;n<(state[i+2]===0?9:3);n++) {
         dust.push({x,y,dx:Math.random()*3-1.5,dy:-Math.random()*2,t:tick,
-          color:state[i+2]===0?'#f6d490':n?'#ffbe39':'#fffde0'});
+          color:state[i+18]>0?'#e3a96a':![8,10,11].includes(kind)?(n%2?'#821622':'#b7231d'):n?'#ffbe39':'#fffde0'});
       }
     }
-    if (state[i+2]<=0) continue;
+    if (state[i+2]<=0 || actor.status===3) continue;
     if (state[i+8]===tick && [1,3,4,5,6,8,9,11].includes(kind)) {
       shot=true;
       actor.aim=state[i+7];
     }
-    const foe=slot(state[i+7]), dx=state[foe]-x, dy=state[foe+1]-y;
-    actor.dx=dx;
-    actor.dy=dy;
+    if(state[i+7]>=0) {
+      const foe=slot(state[i+7]);
+      actor.dx=state[foe]-x;
+      actor.dy=state[foe+1]-y;
+    } else {
+      actor.dx=(actor.side?-1:1)*(actor.status?-10:10);
+      actor.dy=0;
+    }
   }
   if (hit && tick%2===0) {
     tone(94,.1,.05); tone(710+(tick%7)*101,.065,.024,'square');
@@ -158,10 +172,11 @@ function step() {
   while(dust.length && tick-dust[0].t>13) dust.shift();
   if (result) finish(result);
   else if (before!==state[27]+state[28] || tick%rate===0) updateHUD();
+  else if(tick%3===0) updateSky();
 }
 
 function resize() {
-  const top=$('.map-tools').getBoundingClientRect().bottom;
+  const top=Math.max($('.map-tools').getBoundingClientRect().bottom,$('#conditions').getBoundingClientRect().bottom);
   const bottom=$('#dock').getBoundingClientRect().top;
   if (!$('#editor').hidden) positionEditor();
   const available=bottom-top;
@@ -213,7 +228,8 @@ function tracer(a,tick) {
   const age=tick-state[a.i+8], magic=a.kind===6;
   if(age>(magic?5:2) || ![3,5,6,8,11].includes(a.kind)) return;
   const target=actors[a.aim];
-  const dx=target.sx-a.sx, dy=target.sy-a.sy;
+  const miss=state[a.i+17]===state[a.i+8];
+  const dx=target.sx-a.sx, dy=target.sy-a.sy+(miss?24:0);
   const n=Math.ceil(Math.hypot(dx,dy));
   for (let i=0;i<n;i++) {
     const p=i/n;
@@ -230,15 +246,23 @@ function tracer(a,tick) {
 function draw() {
   const tick=state[26];
   ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(state[33]) Terrain.draw(ctx,state,cx,cy,portrait);
+  Cover.draw(ctx,state,screenAt,ghost);
+  if(state[36]) {
+    // Leave the uniforms a little brighter than the ground in moonlight.
+    ctx.fillStyle='rgba(3,10,35,'+state[36]*.37+')';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+  }
   for (const a of actors) {
-    const [x,y]=project(a.x,a.y);
-    a.sx=cx+Math.round(x);
-    a.sy=cy+Math.round(y);
+    const [x,y]=screenAt(a.x,a.y);
+    a.sx=Math.round(x);
+    a.sy=Math.round(y);
     const [dx,dy]=project(a.dx??(a.side?-10:10),a.dy??0);
     if (Math.abs(dx)>1) a.dir=Math.sign(dx);
     a.view=Math.abs(dy)>Math.abs(dx)*.61?Math.sign(dy):0;
   }
-  const live=actors.filter(a=>state[a.i+2]>0).sort((a,b)=>a.sy-b.sy);
+  drawAftermath(tick);
+  const live=actors.filter(a=>state[a.i+2]>0 && a.status!==3).sort((a,b)=>a.sy-b.sy);
   for (const a of live) {
     const {sx:x,sy:y}=a;
     const half=[2,5,8,10,11].includes(a.kind)?14:10;
@@ -260,16 +284,18 @@ function draw() {
     const {i,side,kind,dir,view}=a;
     const {sx:x,sy:y}=a;
     const swing=tick-state[i+8], struck=tick-state[i+9];
-    const attacking=swing<7, gait=a.moving?1+Math.floor((tick+i)/4)%4:0;
-    const bob=!gait && Math.sin(clock*2+i*0.37)>.56 ? 1:0;
-    const sprite=Troops.pose(side,kind,gait,attacking,view);
+    const crawling=a.status===2, attacking=swing<7 && a.status===0;
+    const gait=a.moving?1+Math.floor((tick+i)/(crawling?6:4))%4:0;
+    const bob=!gait && !crawling && Math.sin(clock*2+i*.37)>.56 ? 1:0;
+    const sprite=Troops.pose(side,kind,gait,attacking,view,a.wound,crawling);
     const jump=attacking && [0,2,7,10].includes(kind) ? Math.round(Math.sin(swing*.5)*3):0;
     ctx.setTransform(dir,0,0,1,x+jump*dir,y-bob);
     if (struck<3) ctx.globalAlpha=.62;
     ctx.drawImage(sprite,-Troops.origin,-Troops.ground);
     ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha=1;
-    if (struck<22) {
-      const h=y-([0,1,3,4,7].includes(kind)?26:34);
+    const h=y-(crawling?15:[0,1,3,4,7].includes(kind)?26:34);
+    drawCondition(a,h-1);
+    if (struck<22 || crawling) {
       ctx.fillStyle='#21171c'; ctx.fillRect(x-7,h,14,3);
       ctx.fillStyle=side?'#ff674d':'#56caff';
       ctx.fillRect(x-6,h+1,Math.ceil(12*state[i+2]/state[i+3]),1);
@@ -288,11 +314,12 @@ function draw() {
   for(const a of actors) { arrow(a,tick); tracer(a,tick); }
   for(const p of dust) {
     const dt=tick-p.t;
-    const [x,y]=project(p.x,p.y);
+    const [x,y]=screenAt(p.x,p.y);
     ctx.fillStyle=p.color;
-    ctx.fillRect(Math.round(cx+x+dt*p.dx),Math.round(cy+y-11+dt*p.dy+.12*dt*dt),dt<7?2:1,2);
+    ctx.fillRect(Math.round(x+dt*p.dx),Math.round(y-11+dt*p.dy+.12*dt*dt),dt<7?2:1,2);
   }
-  if (!fieldWeather.hidden) Weather.draw(fieldWeather,displayTime,reduceMotion);
+  if (!fieldWeather.hidden) Weather.draw(fieldWeather,displayTime,reduceMotion,
+    phase==='setup' ? .55 : state[35],state[36]);
   // Small drifting pollen motes over the meadow.
   if (!reduceMotion && $('#game').classList.contains('meadow')) for (let n=0;n<26;n++) {
     const a=clock*.53+n*2.3;
@@ -306,7 +333,7 @@ function frame(now) {
   const dt=Math.min(.125,Math.max(0,(now-lastTime)/1000));
   lastTime=now;
   const blocked=dialogs.some(dialog=>dialog.open);
-  if (!blocked && phase!=='paused') displayTime+=dt;
+  if (!blocked && phase!=='paused') displayTime+=dt*(phase==='running'?speed:1);
   if (phase==='running' && !blocked) {
     elapsed+=dt*speed*rate;
     while (elapsed>=1 && phase==='running') { step(); elapsed--; }
@@ -318,6 +345,7 @@ function frame(now) {
 function setupControls() {
   all('[data-art]').forEach(el=>Art.icon(el,el.dataset.art,+!!el.closest('.red')));
   setupDeployment();
+  prepareWorks();
   start.onclick=toggleBattle;
   $('#map').onclick=()=>maps.showModal();
   const wind=$('#wind');
@@ -325,10 +353,12 @@ function setupControls() {
     wind.hidden=$('#game').classList.contains('meadow');
     fieldWeather.hidden=wind.hidden || wind.getAttribute('aria-pressed')==='false';
   }
-  wind.setAttribute('aria-pressed',String(!reduceMotion));
+
   wind.onclick=()=>{
     wind.setAttribute('aria-pressed', String(wind.getAttribute('aria-pressed')!=='true'));
     updateWeather();
+    state[34]=Number(!fieldWeather.hidden);
+    if(phase==='setup') deploy();
   };
   updateWeather();
   all('[data-map]').forEach(btn=>btn.onclick=()=>{
@@ -336,14 +366,17 @@ function setupControls() {
     $('#map span').textContent=btn.textContent;
     all('[data-map]').forEach(other=>other.setAttribute('aria-pressed',btn===other));
     maps.close();
+    deploy();
     updateWeather();
     resize();
   });
   $('#reset').onclick=()=>{
+    stopBuilding();
     closeEditor();
     if (phase==='setup') {
       roster.splice(0,24,...defaults,...defaults);
       shapes.fill(0);
+      works.length=0;
       custom.forEach(m=>m.clear());
     }
     deploy();

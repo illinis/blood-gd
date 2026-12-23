@@ -1,0 +1,141 @@
+namespace skirmish
+
+// The desert is a 161 by 121 elevation field. A cell spans five world units.
+// 4096..23573 and 23577..43054 hold the bed and the next transport step.
+// Wind and combat have separate random streams so a shot can't move a dune.
+priv fn sand_roll(mut s: [f32]) -> f32 {
+    let n = (s[49].to_u32() * 25173u32 + 13849u32) % 65536u32
+    s[49] = n.to_f32()
+    s[49] / 65536.0f32
+}
+
+priv fn climate(mut s: [f32]) {
+    let tick = s[26].to_u64()
+    // A day begins at dawn. Twelve seconds per cycle at normal speed.
+    s[39] = s[26] / 360.0f32
+    let t = (tick % 360).to_f32()
+    let night = std.f32.clamp((90.0f32 - std.f32.abs(t - 260.0f32)) / 43.0f32, 0.0f32, 1.0f32)
+    let surge = std.f32.abs((tick % 139).to_f32() - 69.0f32) / 70.0f32
+    s[35] = if s[33] == 1.0 && s[34] == 1.0 { 0.73f32 + 0.27f32 * surge } else { 0.0f32 }
+    s[36] = night
+    s[37] = (235.0f32 - 133.0f32 * s[35]) * (1.0f32 - night * 0.35f32)
+}
+
+// Carve an erosion hollow and pile its displaced sand in a downwind crescent.
+// Both sums use the same discrete cell weights, including at the outer rim.
+priv fn blowout(mut s: [f32], col: u64, row: u64, size: u64) {
+    let removed = 0.0f32
+    let weight = 0.0f32
+    let radius = size.to_f32()
+    for pass in 0..2u64 {
+        for y in row-size..row+size+1 {
+            let dy = (y.to_f32() - row.to_f32()) / radius
+            for x in col-size..col+size+1 {
+                let dx = (x.to_f32() - col.to_f32()) / radius
+                let d = dx * dx + dy * dy
+                if d >= 1.0 { continue }
+                let index = 4096u64 + y * 161 + x
+                if d < 0.46 {
+                    if pass == 0 {
+                        let cut = (1.0f32 - d / 0.46f32) * (17.0f32 + s[index] * 0.6f32)
+                        removed += cut
+                        s[index] -= cut
+                    }
+                } else {
+                    let w = (1.1f32 + dx * s[51]) * (1.0f32 - std.f32.abs(d - 0.73f32) / 0.27f32)
+                    if pass == 0 { weight += w }
+                    else { s[index] += removed * w / weight }
+                }
+            }
+        }
+    }
+}
+
+priv fn init_sand(mut s: [f32]) {
+    s[49] = if s[50] > 0.0 { s[50] } else { s[24] }
+    // Intersect long, sinuous ridges with a secondary band of smaller dunes.
+    let offset = sand_roll(mut s) * 6.0f32
+    for y in 0..121u64 {
+        let v = y.to_f32()
+        let bend = 6.5f32 * std.f32.sin(v * 0.13f32 + offset) + v * 0.43f32
+        for x in 0..161u64 {
+            let u = x.to_f32()
+            let wave = std.f32.sin((u + bend) * 0.177f32 + offset)
+            let crest = std.f32.max(0.0f32, wave)
+            let dune = crest * crest * (7.0f32 + 4.0f32 * std.f32.sin(v * 0.16f32 - u * 0.07f32))
+            let ripple = 1.35f32 * std.f32.sin(u * 0.29f32 + v * 0.34f32 + wave)
+            s[4096 + y * 161 + x] = dune + ripple - 0.5f32
+            s[23577 + y * 161 + x] = 0.0
+        }
+    }
+    s[51] = 1.0
+    blowout(mut s, 78, 43, 9)
+    blowout(mut s, 86, 79, 8)
+    s[38] = 1.0
+    // Keep the initial layout stable while varying gusts and erosion on rematches.
+    s[49] = s[24]
+    s[51] = if s[24].to_u32() % 2 == 0 { 1.0f32 } else { -1.0f32 }
+}
+
+priv fn shift_sand(mut s: [f32]) {
+    let gust = s[35]
+    let tick = s[26].to_u64()
+    // Advect loose sand downwind. Paired slope fluxes relax unstable
+    // faces. Periodic boundaries keep the field's total mass constant.
+    for y in 0..121u64 {
+        let row = y * 161
+        let north = if y == 0 { 19320u64 } else { row - 161 }
+        let south = if y == 120 { 0u64 } else { row + 161 }
+        let speed = 0.04f32 + gust * (0.46f32 + 0.11f32 * std.f32.sin(y.to_f32() * 0.12f32 + s[26] * 0.022f32))
+        for x in 0..161u64 {
+            let k = 4096u64 + row + x
+            let prev = if x == 0 { k + 160 } else { k - 1 }
+            let next = if x == 160 { k - 160 } else { k + 1 }
+            let h = s[k]
+            let upwind = if s[51] > 0.0 { prev } else { next }
+            let drift = speed * (s[upwind] - h)
+            let slide = (s[prev] + s[next] + s[4096 + north + x] + s[4096 + south + x] - h * 4.0f32) * 0.04f32
+            s[k + 19481] = h + drift + slide
+        }
+    }
+    for k in 4096..23577u64 { s[k] = s[k + 19481] }
+    if gust > 0.0 && tick % 33 == 0 {
+        // Scour both halves of the front without looking up any troop positions.
+        for t in 0..2u64 {
+            let x = 2u64 + (sand_roll(mut s) * 33.0f32).to_u64()
+            let y = 38u64 + (sand_roll(mut s) * 45.0f32).to_u64()
+            let r = 8u64 + (sand_roll(mut s) * 5.0f32).to_u64()
+            let cx = if t == 0 { 80u64 - x } else { 80u64 + x }
+            blowout(mut s, cx, y, r)
+        }
+    }
+    s[38] += 1.0
+}
+
+priv fn ground(s: [f32], x: f32, y: f32) -> f32 {
+    if s[33] != 1.0 { return 0.0 }
+    let u = 80.0f32 + x / 5.0f32
+    let v = 60.0f32 + y / 5.0f32
+    let at = 4096u64 + v.to_u64() * 161 + u.to_u64()
+    let a = u - u.to_u64().to_f32()
+    let b = v - v.to_u64().to_f32()
+    let top = s[at] + a * (s[at + 1] - s[at])
+    let bottom = s[at + 161] + a * (s[at + 162] - s[at + 161])
+    top + b * (bottom - top)
+}
+
+// Cover is neutral. Troops on either side can occupy the same earthwork.
+priv fn shelter(s: [f32], x: f32, y: f32) -> f32 {
+    let cover = 0.0f32
+    for n in 0..12u64 {
+        let p = 3000u64 + 3 * n
+        if s[p] == 0.0 { continue }
+        let dy = y - s[p + 2]
+        let dx = x - s[p + 1] - dy * 0.36f32
+        if std.f32.abs(dy) <= 34.0 && std.f32.abs(dx) <= 16.0 {
+            if s[p] == 1.0 { return 1.0 }
+            cover = 2.0
+        }
+    }
+    cover
+}

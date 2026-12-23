@@ -1,0 +1,126 @@
+namespace skirmish
+
+priv fn mortal(kind: u64) -> bool {
+    kind != 8 && kind != 10 && kind != 11
+}
+
+priv fn human(kind: u64) -> bool {
+    mortal(kind) && kind != 7
+}
+
+// World exposure is queued before anyone moves, in the same units as damage.
+// Falling into a hollow and being overtaken by a collapsing slip face are
+// distinct from simply walking on high ground.
+priv fn exposure(mut s: [f32], i: u64) {
+    let x = s[i]
+    let y = s[i + 1]
+    let h = ground(s, x, y)
+    let cover = shelter(s, x, y)
+    s[i + 14] = cover
+    let rising = std.f32.max(0.0f32, h - s[i + 19])
+    s[i + 19] = h
+    s[i + 18] = 0.0
+    if s[35] > 0.0 {
+        let hollow = std.f32.max(0.0f32, -h - 4.5f32) * 0.29f32
+        let slide = if s[26] > 3.0 && h > 8.0 { rising * 0.88f32 } else { 0.0f32 }
+        let protection = if cover == 1.0 { 0.2f32 } else if cover == 2.0 { 0.55f32 } else { 1.0f32 }
+        s[i + 18] = (hollow + slide) * s[35] * protection
+    }
+}
+
+priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32]) {
+    let sign = if s[i + 4] == 0.0 { -1.0f32 } else { 1.0f32 }
+    let crawl = s[i + 16] == 2.0
+    let pace = if crawl { 0.58f32 } else { 1.38f32 }
+    let x = s[i]
+    let y = s[i + 1]
+    let dx = sign * 330.0f32 - x
+    let dy = 0.0f32
+    // Panic sends units toward nearby protected ground. A critically
+    // wounded soldier instead tries to reach the friendly evacuation edge.
+    if !crawl {
+        let nearest = 130.0f32 * 130.0f32
+        for n in 0..12u64 {
+            let p = 3000u64 + 3 * n
+            if s[p] == 0.0 { continue }
+            let vx = s[p + 1] - x
+            let vy = s[p + 2] - y
+            let d = vx * vx + vy * vy
+            if d < nearest && vx * sign >= -10.0 {
+                dx = vx
+                dy = vy
+                nearest = d
+            }
+        }
+    }
+    let d = std.f32.max(1.0f32, std.f32.sqrt(dx * dx + dy * dy))
+    motion[2 * j] = dx / d * pace
+    motion[2 * j + 1] = dy / d * pace
+    s[i + 7] = -1.0
+}
+
+// Injury flags are independent of morale. An arm loss affects weapon
+// handling, a leg loss slows movement, and loss of the head is fatal.
+priv fn injure(mut s: [f32], i: u64, kind: u64) {
+    if !human(kind) || s[i + 10] < 5.0 { return }
+    let mask = s[i + 13].to_u32()
+    let chance = roll(mut s)
+    if s[i + 2] <= 0.0 {
+        if chance < 0.32 { s[i + 13] = (mask | 4u32).to_f32() }
+    } else if s[i + 2] < s[i + 3] * 0.75f32 && chance < 0.23 {
+        let part = if chance < 0.115 { 1u32 } else { 2u32 }
+        s[i + 13] = (mask | part).to_f32()
+    }
+    if mask != s[i + 13].to_u32() { s[47] += 1.0 }
+}
+
+priv fn resolve(mut s: [f32], i: u64) {
+    if s[i + 2] <= 0.0 || s[i + 16] == 3.0 {
+        s[i + 10] = 0.0
+        return
+    }
+    let team = s[i + 4].to_u64()
+    let kind = s[i + 5].to_u64()
+    let damage = s[i + 10] + s[i + 18]
+    if damage > 0.0 {
+        if s[i + 10] > 0.0 || s[i + 18] >= 1.0 { s[i + 9] = s[26] }
+        s[i + 2] = std.f32.max(0.0f32, s[i + 2] - damage)
+        injure(mut s, i, kind)
+    }
+    if s[i + 2] <= 0.0 {
+        // Death from sand is counted separately from a combat kill.
+        s[i + 16] = 4.0
+        if s[i + 18] > 0.0 && s[i + 10] == 0.0 {
+            s[40 + team] += 1.0
+            s[i + 16] = 5.0
+        }
+        s[27 + team] -= 1.0
+        s[i + 20] = s[26]
+    } else if mortal(kind) {
+        let fraction = s[i + 2] / s[i + 3]
+        let afraid = s[i + 16] == 1.0
+        let sheltered = s[i + 14] > 0.0
+        let recovery = if sheltered || afraid { 0.011f32 } else { 0.0024f32 }
+        let pressure = if sheltered { 0.0f32 } else { s[35] * 0.0022f32 }
+        let shock = damage / s[i + 3] + s[i + 21]
+        s[i + 12] = std.f32.clamp(s[i + 12] + pressure + shock - recovery, 0.0f32, 1.0f32)
+        if fraction <= 0.22 && human(kind) {
+            s[i + 16] = 2.0
+            let edge = if team == 0 { -s[i] } else { s[i] }
+            if edge >= 303.0 {
+                s[i + 16] = 3.0
+                s[42 + team] += 1.0
+                s[27 + team] -= 1.0
+            }
+        } else if afraid && s[26] >= s[i + 15] {
+            s[i + 16] = 0.0
+            s[i + 12] = 0.1
+        } else if !afraid && s[i + 12] >= s[i + 22] {
+            s[i + 16] = 1.0
+            s[i + 15] = s[26] + 35.0f32 + s[i + 22] * 20.0f32
+            s[48] += 1.0
+        }
+    }
+    s[i + 10] = 0.0
+    s[i + 21] = 0.0
+}
