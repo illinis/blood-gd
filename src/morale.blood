@@ -1,11 +1,15 @@
 namespace skirmish
 
+priv fn machine(kind: u64) -> bool {
+    kind == 8 || kind == 11 || kind == 14 || kind == 16
+}
+
 priv fn mortal(kind: u64) -> bool {
-    kind != 8 && kind != 10 && kind != 11
+    !machine(kind) && kind != 10
 }
 
 priv fn human(kind: u64) -> bool {
-    mortal(kind) && kind != 7
+    mortal(kind) && kind != 7 && kind != 13 && kind != 15
 }
 
 // World exposure is queued before anyone moves, in the same units as damage.
@@ -21,8 +25,8 @@ priv fn exposure(mut s: [f32], i: u64) {
     s[i + 19] = h
     s[i + 18] = 0.0
     if s[35] > 0.0 {
-        let hollow = std.f32.max(0.0f32, -h - 4.5f32) * 0.29f32
-        let slide = if s[26] > 3.0 && h > 8.0 { rising * 0.88f32 } else { 0.0f32 }
+        let hollow = std.f32.max(0.0f32, -h - 5.0f32) * 0.11f32
+        let slide = if s[26] > 3.0 && h > 15.0 { rising * 0.045f32 } else { 0.0f32 }
         let protection = if cover == 1.0 { 0.2f32 } else if cover == 2.0 { 0.55f32 } else { 1.0f32 }
         s[i + 18] = (hollow + slide) * s[35] * protection
     }
@@ -31,17 +35,17 @@ priv fn exposure(mut s: [f32], i: u64) {
 priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32]) {
     let sign = if s[i + 4] == 0.0 { -1.0f32 } else { 1.0f32 }
     let crawl = s[i + 16] == 2.0
-    let pace = if crawl { 0.58f32 } else { 1.38f32 }
+    let pace = if crawl { 0.33f32 } else { 0.83f32 }
     let x = s[i]
     let y = s[i + 1]
-    let dx = sign * 330.0f32 - x
+    let dx = sign * 940.0f32 - x
     let dy = 0.0f32
     // Panic sends units toward nearby protected ground. A critically
-    // wounded soldier instead tries to reach the friendly evacuation edge.
+    // wounded soldier falls back toward the friendly edge until death.
     if !crawl {
         let nearest = 130.0f32 * 130.0f32
         for n in 0..12u64 {
-            let p = 3000u64 + 3 * n
+            let p = 24100u64 + 3 * n
             if s[p] == 0.0 { continue }
             let vx = s[p + 1] - x
             let vy = s[p + 2] - y
@@ -75,13 +79,16 @@ priv fn injure(mut s: [f32], i: u64, kind: u64) {
 }
 
 priv fn resolve(mut s: [f32], i: u64) {
-    if s[i + 2] <= 0.0 || s[i + 16] == 3.0 {
+    if s[i + 2] <= 0.0 {
         s[i + 10] = 0.0
         return
     }
     let team = s[i + 4].to_u64()
     let kind = s[i + 5].to_u64()
-    let damage = s[i + 10] + s[i + 18]
+    // A crawling soldier remains a living target. Reaching the map edge
+    // cannot end combat. Untreated critical wounds bleed out within 8 s.
+    let bleeding = if s[i + 16] == 2.0 { s[i + 3] * (0.22f32 / 240.0f32) } else { 0.0f32 }
+    let damage = s[i + 10] + s[i + 18] + bleeding
     if damage > 0.0 {
         if s[i + 10] > 0.0 || s[i + 18] >= 1.0 { s[i + 9] = s[26] }
         s[i + 2] = std.f32.max(0.0f32, s[i + 2] - damage)
@@ -90,7 +97,7 @@ priv fn resolve(mut s: [f32], i: u64) {
     if s[i + 2] <= 0.0 {
         // Death from sand is counted separately from a combat kill.
         s[i + 16] = 4.0
-        if s[i + 18] > 0.0 && s[i + 10] == 0.0 {
+        if s[i + 18] > bleeding && s[i + 10] == 0.0 {
             s[40 + team] += 1.0
             s[i + 16] = 5.0
         }
@@ -101,17 +108,12 @@ priv fn resolve(mut s: [f32], i: u64) {
         let afraid = s[i + 16] == 1.0
         let sheltered = s[i + 14] > 0.0
         let recovery = if sheltered || afraid { 0.011f32 } else { 0.0024f32 }
-        let pressure = if sheltered { 0.0f32 } else { s[35] * 0.0022f32 }
+        let dune = std.f32.clamp((s[i + 19] - 80.0f32) / 60.0f32, 0.0f32, 1.0f32)
+        let pressure = if sheltered { 0.0f32 } else { s[35] * 0.0022f32 + dune * 0.008f32 }
         let shock = damage / s[i + 3] + s[i + 21]
         s[i + 12] = std.f32.clamp(s[i + 12] + pressure + shock - recovery, 0.0f32, 1.0f32)
         if fraction <= 0.22 && human(kind) {
             s[i + 16] = 2.0
-            let edge = if team == 0 { -s[i] } else { s[i] }
-            if edge >= 303.0 {
-                s[i + 16] = 3.0
-                s[42 + team] += 1.0
-                s[27 + team] -= 1.0
-            }
         } else if afraid && s[26] >= s[i + 15] {
             s[i + 16] = 0.0
             s[i + 12] = 0.1

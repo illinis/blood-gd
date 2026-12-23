@@ -1,0 +1,102 @@
+// Optional end-to-end check for the offline game. Requires Playwright + Chromium.
+const {chromium} = require('playwright');
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const {pathToFileURL} = require('node:url');
+const path = require('node:path');
+
+test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
+  const browser = await chromium.launch({executablePath:process.env.CHROME_PATH});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1366,height:768},hasTouch:true});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  await page.goto(pathToFileURL(path.join(__dirname,'..','index.html')).href);
+  await page.evaluate(() => document.fonts.ready);
+  const click = selector => page.click(selector);
+  const key = name => page.keyboard.press(name);
+  const width = () => page.evaluate(() => canvas.width);
+  const counts = () => page.evaluate(() => Array.from(state.slice(27,29)));
+  const actorPoint = () => page.evaluate(() => {
+    const a = actors.find(a => a.kind === 12 && state[a.i+2] > 0);
+    return [a.sx*innerWidth/canvas.width,(a.sy-10)*innerHeight/canvas.height];
+  });
+  async function drag([x,y],dx,dy) {
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:6});
+    await page.mouse.up();
+  }
+
+  assert.deepEqual(await counts(),[48,48]);
+  await click('[aria-label="Edit Blue Infantry"]');
+  const troopCount = page.getByRole('spinbutton',{name:'Blue Torchbearers count'});
+  await troopCount.fill('120');
+  await troopCount.press('Enter');
+  assert.deepEqual(await counts(),[163,48]);
+  await page.click('[aria-label="Remove Blue Torchbearers"]',{modifiers:['Shift']});
+  assert.deepEqual(await counts(),[153,48]);
+  await click('#editor .close');
+  for(const side of ['blue','red']) {
+    await click('.army.'+side+' .size');
+    await page.getByRole('button',{name:'500',exact:true}).click();
+  }
+  assert.deepEqual(await counts(),[500,500]);
+  await click('[aria-label="Edit Red Machines"]');
+  assert.equal(await page.locator('.variant .add:disabled').count(),4);
+  await click('#editor .close');
+  await click('#start');
+  assert.equal(await page.locator('.army:visible, #conditions:visible, .map-tools:visible, h1:visible').count(),0);
+  await page.waitForFunction(() => state[26] > 8);
+  await key('Space');
+  assert.equal(await page.evaluate(() => phase),'paused');
+  const wide = await width();
+  await page.mouse.move(680,380);
+  await page.mouse.wheel(0,-220);
+  await page.waitForFunction(w => canvas.width < w,wide);
+  const left = await page.evaluate(() => cx);
+  await drag([620,340],90,30);
+  assert.ok(await page.evaluate(() => cx) > left);
+  await key('0');
+  await page.mouse.click(...await actorPoint());
+  await page.waitForFunction(() => Camera.target != null);
+  assert.ok(await width() < wide/2);
+  await key('Space');
+  await page.waitForFunction(() => state[26] > 45);
+  assert.ok(await page.evaluate(() => Math.abs(Camera.target.sx-canvas.width/2) <= 2));
+  await key('Escape');
+  assert.equal(await page.evaluate(() => Camera.target),null);
+  await key('r');
+  assert.deepEqual(await counts(),[500,500]);
+  await key('r');
+  assert.deepEqual(await counts(),[48,48]);
+
+  // Verify troop placement in the rotated, flat projection too.
+  await click('#map');
+  await click('[data-map="meadow"]');
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(() => portrait && !state[33]);
+  await page.touchscreen.tap(...await actorPoint());
+  assert.equal(await page.evaluate(() => selection.length),1);
+  await page.touchscreen.tap(...await page.evaluate(() => {
+    const [x,y]=screenAt(-55,70);
+    return [x*innerWidth/canvas.width,y*innerHeight/canvas.height];
+  }));
+  assert.equal(await page.evaluate(() => custom[0].size),1);
+  await click('#start');
+  await click('#start');
+  await page.touchscreen.tap(...await actorPoint());
+  assert.ok(await page.evaluate(() => !!Camera.target));
+  await click('#fit');
+  assert.equal(await page.evaluate(() => Camera.target),null);
+  const before = await width();
+  const touch = await page.context().newCDPSession(page);
+  const pinch = (type,span) => touch.send('Input.dispatchTouchEvent',{type,
+    touchPoints:span?[{x:195-span,y:410,id:1},{x:195+span,y:410,id:2}]:[]});
+  await pinch('touchStart',40);
+  await pinch('touchMove',85);
+  await pinch('touchEnd',0);
+  assert.ok(await width() < before);
+  assert.deepEqual(errors,[]);
+});

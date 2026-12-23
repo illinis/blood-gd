@@ -141,76 +141,198 @@ function drawSpecial({kind, box, gait, attack, cloth, trim, bob, stride}) {
     return;
   }
 
-  function barrel(x, y, z, length) {
-    const end=x+length-(attack?1:0);
-    box(x,y-1,z,length-1,2,2,'mail');
-    for (let i=4;i<length-2;i+=3) box(x+i,y-1.15,z,1,2.3,2.3,'steel');
-    box(end-2,y-1.5,z-.5,3,3,3,'black');
-    if (attack) {
-      box(end+1,y-1,z,3,2,2,'gold');
-      box(end+2,y-.5,z-1,1.5,1,4,'ember');
-      box(end+4,y-.5,z+.5,2,1,1,'bright');
-    }
-  }
-
-  if (kind === 8) {
-    // Riveted tracked gun carrier. Treads scroll while the hull stays low.
+  if (kind===13) {
+    // Eight jointed legs, scythe-like claws and a striking segmented tail.
+    const bite=attack?4:0, z=bob+3;
     for (const side of sides) {
-      const y=side*7-2;
-      box(-11,y,0,22,4,6,'black');
-      box(-13,y,2,26,4,4,'mail');
-      box(-12,y-.25,1,24,4.5,4,'black');
-      for (let i=-10;i<=10;i+=4) {
-        box(i-1.5,y-.5,1.5,3,5,3,'slate');
-        box(i-.6,y-1,2,1.3,6,1.5,'mail');
+      for (let k=0;k<4;k++) {
+        const x=k*4-7, step=side*stride*(k%2?1:-1);
+        const y=side*(10+Math.sin(k)*2);
+        box(x-1,side*7-4,z+2,2,8,2,'leather');
+        box(x-1+step*.6,y-1,2,2,2,z+2,'mail');
+        box(x-1+step,y+side-1,0,2,2,3,'black');
       }
-      for (let i=-10;i<=10;i+=4) box(i-(gait%4),y,5,1.5,4,1,'steel');
-      box(-11,y-.5,6,23,5,1.5,'olive');
-      box(3,y-.7,6,4,5.4,2,cloth);
+      const y=side*(attack?6:10);
+      box(4,side*6-2,z+2,10+bite,4,3,trim);
+      box(10+bite,y-3,z+1,7,6,5,'leather');
+      box(11+bite,y-3,z+4,5,6,3,cloth);
+      box(15+bite,y-3,z+3,8,2,2,'black');
+      box(15+bite,y+1,z+2,6,2,2,'black');
+      box(21+bite,y-2,z+3,2,2,2,'iron');
     }
-    box(-12,-5,3,24,10,6,'olive');
-    box(-10,-6,7,19,12,4,'olive');
-    box(-8,-6.3,8,6,12.6,2,trim);
-    box(-6,-6.5,8,3,13,3,cloth);
-    for (const side of sides) box(11,side*4-1,6,2,2,1.5,'gold');
-    const z=10+bob*.5;
-    box(-7,-5,z,13,10,5,'olive');
-    box(-5,-5.3,z+1,8,10.6,4,cloth);
-    box(-2,-5.7,z+1,1.5,11.4,4,brass);
-    box(-5,-4,z+5,9,8,2,'olive');
-    box(-4,-3,z+7,5,6,1,'mail');
-    box(-8,3,z+2,1,1,10,'black');
-    box(-13,3,z+9,6,1,4,cloth);
-    box(-13,3,z+9,2,1,4,trim);
-    box(5,-3,z+1,3,6,4,'steel');
-    barrel(7,0,z+2.5,14);
+    box(-9,-5,z,19,10,5,'black');
+    for (let i=0;i<4;i++) box(i*4-9,-5.5,z+2,3.6,11,4,i===2?cloth:'leather');
+    box(9,-3,z+3,2,6,1,'ember');
+    const tail = attack ? [[-8,6],[-8,10],[-6,14],[-2,16],[2,17],[6,17],[10,16],[13,13]]
+                        : [[-9,5],[-12,8],[-14,12],[-14,16],[-12,20],[-8,22],[-4,22],[-1,20]];
+    for(let k=0;k<tail.length;k++) {
+      const [x,h]=tail[k];
+      box(x-2,-2,z+h-3,5,4,5,k===4?cloth:k%2?'mane':'leather');
+    }
+    const [x,h]=tail[tail.length-1];
+    box(x+1,-1.5,z+h-4,4,3,5,'black');
+    box(x+3,-1,z+h-7,2,2,4,'ember');
     return;
   }
 
-  // Bipedal foundry walker with a sealed observation slit and twin guns.
-  for (const side of sides) {
-    const y=side*5-2, step=side*stride*1.6;
-    box(step-3,y-.5,0,8,5,3,'mail');
-    box(step-2,y,2,4,4,5,'steel');
-    box(step-4,y-.5,6,6,5,4,'olive');
-    box(step-3,y-1,7,3,6,2,brass);
-    box(-2,y,9,4,4,5+bob,'mail');
-    box(-6,y,15+bob,2,2,11,'mail');
-    box(-6.5,y-.5,24+bob,3,3,2,'black');
+  if (kind===15) {
+    // A rearing, plated burrower. A second loop breaks the surface astern.
+    for(let n=0;n<4;n++) {
+      const h=7-Math.abs(n-1)*2+bob, y=Math.sin(n+gait)*2;
+      box(-24+n*3,y-4,0,3,8,h,'mane');
+      box(-24+n*3,y-5,h-3,2,10,4,'leather');
+      box(-24+n*3,y-3,h,2,6,2,n===1?trim:'oak');
+    }
+    for(let n=0;n<7;n++) {
+      const x=-6+n*n*(attack ? .42 : .18), y=stride*.16*n;
+      const z=n*(attack?2:3)+bob;
+      box(x-6,y-6,z,12,12,4,'mane');
+      box(x-7,y-7,z+.5,12,14,2,n===3 || n===4?cloth:'leather');
+      box(x+4,y-4,z+1,3,8,2,'oak');
+      if(n%2===0) {
+        box(x-10,y-2,z+1,4,4,4,'mane');
+        box(x-11,y-1,z+4,3,2,2,'oak');
+      }
+    }
+    const x=attack?9:1, y=stride, z=(attack?15:21)+bob;
+    box(x-6,y-8,z-5,11,16,12,trim);
+    box(x-4,y-8.5,z-5,4,17,11,cloth);
+    box(x-5,y-5,z+6,6,10,2,trim);
+    box(x+1,y-7,z-6,6,14,13,'mane');
+    box(x+6,y-5,z-5,2,10,10,'black');
+    for (const side of sides) {
+      box(x+2,y+side*6-1,z+3,6,2,2,'ember');
+      box(x+5,y-7,z+side*6-1,4,14,3,'leather');
+      for(let i=-5;i<=5;i+=3) {
+        const reach=attack?3:2;
+        box(x+9,y+i,z+side*5-2,reach,2,4,'bright');
+      }
+      box(x+7,y+side*6-1,z-2,4,2,4,'iron');
+      box(x,y+side*8-1,z+1,7,2,2,'black');
+      box(x+3,y+side*8-1.5,z+1,3,3,1.5,'ember');
+    }
+    return;
   }
-  const z=12+bob;
+
+  // Broad iridescent energy channels separate the black casings of the
+  // machines. Twin fins slide back into the housing when a gun fires.
+  function emitter(x,y,z,length) {
+    const end=x+length-(attack?2:0);
+    box(x,y-1.5,z-1.5,end-x,3,3,'black');
+    box(x,y-1.6,z-.5,end-x,3.2,1,attack?'bright':'aether');
+    box(x,y-1.5,z+1,end-x-2,3,1,'steel');
+    box(end-2,y-2,z-2,3,4,4,'mail');
+    box(end+1,y-1.5,z-1,1,3,2,'aether');
+    if (attack) {
+      box(end+2,y-1,z-1,5,2,2,'aether');
+      box(end+3,y-.5,z-2,1,1,5,'bright');
+    }
+  }
+
+  function track(x,y,length) {
+    box(x+1,y-2,0,length-2,4,6,'black');
+    box(x,y-2,2,length,4,3,'mail');
+    for(let i=2;i<length;i+=4) box(x+i-(gait%4)*.5,y-2.5,1,2,5,3,'black');
+    box(x,y-3,4,length,6,2,'steel');
+    box(x+2,y-3,6,length-4,6,2,cloth);
+  }
+
+  if (kind===8) {
+    // Split caterpillar tracks flank a low wedge with a sensor slit.
+    box(-12,-6,3,26,12,5,'mail');
+    box(-10,-6,8,20,12,2,trim);
+    box(12,-4,5,3,8,2,'aether');
+    for(const side of sides) {
+      const y=side*8;
+      track(-14,y,12);
+      track(1,y,14);
+      box(-4,y-2,3,7,4,2,'aether');
+      box(-11,y-2,7,5,4,4,'black');
+      box(-11,y-2,10,3,4,2,'aether');
+    }
+    const z=9+bob;
+    box(-10,-5,z,15,10,4,'black');
+    box(-9,-6,z+2,12,12,3,cloth);
+    box(-7,-5,z+5,8,10,2,'mail');
+    box(2,-4,z+4,3,8,1,'aether');
+    box(-9,-1,z+5,9,2,2,trim);
+    emitter(5,0,z+2,15);
+    return;
+  }
+
+  if (kind===14) {
+    // A long rail pair and exposed induction coils on a siege crawler.
+    for(const side of sides) {
+      const y=side*7;
+      track(-14,y,24);
+      box(-14,y-2,8,13,4,4,'black');
+      for(let x=-12;x<=-4;x+=4) box(x,y-2.5,8,2,5,6,'aether');
+      box(-16,y-1,9,4,2,10,trim);
+      box(-17,y-1,17,4,2,6,cloth);
+    }
+    const z=13+bob;
+    box(-11,-5,4,20,10,7,'mail');
+    box(-9,-5,z-3,13,10,8,cloth);
+    box(-8,-3,z+5,8,6,2,'black');
+    const recoil=attack?4:0;
+    for(const side of sides) {
+      const y=side*3;
+      box(2,y-1.5,z-1,25-recoil,3,4,'mail');
+      box(4,y-1.6,z,23-recoil,3.2,1,attack?'bright':'aether');
+      box(3,y-1.5,z+3,19-recoil,3,1,'iron');
+      for(let x=6;x<=15;x+=4) box(x,y-2,z-2,2,4,6,'steel');
+    }
+    if(attack) box(2,-1,z,31,2,2,'aether');
+    return;
+  }
+
+  if (kind===16) {
+    // A tripod. An exposed pulse core hangs between vertical emitter vanes.
+    for(const [x,y] of [[-7,-7],[-7,7],[9,0]]) {
+      const step=x+stride*(y?1:-1);
+      box(step-2,y-2,0,5,4,3,'black');
+      box(step-1,y-1,2,2,2,8+bob,'steel');
+      box(x-2,y-2,8+bob,4,4,4,cloth);
+      box(x*.5-5,y*.5-3,10+bob,10,6,2,'mail');
+    }
+    const z=12+bob;
+    box(-4,-6,z,8,12,3,'black');
+    box(-4,-3,z+2,8,6,7,'mail');
+    box(-2,-3,z+4,7,6,6,'aether');
+    box(4,-2,z+5,2,4,4,'bright');
+    for(const side of sides) {
+      const y=side*(attack?8:6);
+      box(-4,y-2,z+1,7,4,15,trim);
+      box(-5,y-2,z+7,9,4,9,cloth);
+      box(-3,y-1,z+15,4,2,6,'mail');
+      box(3,y-2,z+3,1,4,11,'aether');
+    }
+    emitter(5,0,z+7,attack?15:7);
+    return;
+  }
+
+  // Reverse-jointed biped with recessed cockpit and swept shoulder fins.
+  for (const side of sides) {
+    const y=side*5-2, step=side*stride*1.7;
+    box(step-3,y-.5,0,8,5,3,'black');
+    box(step-4,y,2,4,4,5,'steel');
+    box(step-6,y-.5,6,7,5,4,'mail');
+    box(step-5,y-1,7,3,6,2,'aether');
+    box(step-3,y,9,6,4,4,'steel');
+    box(-2,y,12,6,4,4+bob,'black');
+  }
+  const z=14+bob;
   box(-5,-6,z,10,12,5,'mail');
-  box(-5,-6,z+3,11,12,7,'olive');
-  box(-4,-5,z+10,8,10,2,'steel');
-  box(4,-5,z+5,3,10,4,'black');
-  box(6,-4,z+6,1.5,8,1.5,'ember');
-  box(-2,-6,z+9,5,12,3,cloth);
-  box(-1,-4,z+11,3,8,2,trim);
+  box(-5,-6,z+3,11,12,7,'black');
+  box(-4,-5,z+10,10,10,2,cloth);
+  box(4,-5,z+5,3,10,4,'mail');
+  box(6,-4,z+6,1.5,8,1.5,'aether');
   for (const side of sides) {
     const y=side*8;
     box(-4,y-2.5,z+1,9,5,6,'mail');
-    box(-4,y-3,z+4,9,6,4,cloth);
-    box(0,y-3.5,z+4,2,7,4,brass);
-    barrel(4,y,z+2,11);
+    box(-4,y-3,z+4,9,6,5,cloth);
+    box(-7,y-1,z+5,4,2,11,'mail');
+    box(-8,y-1,z+14,3,2,5,cloth);
+    emitter(4,y,z+2,12);
   }
 }

@@ -12,11 +12,11 @@ body { background:#241c17; font-family:Jersey,monospace; color:var(--light); ove
 #game {
   height:100vh; height:100dvh; position:relative; isolation:isolate; user-select:none;
   font-size:clamp(10px,min(1.19vw,2.06dvh),22px); text-shadow:0 2px #100f0f;
-  background:#59351f;
+  background:#59351f; overflow:hidden;
 }
-#game::before,#game::after { content:""; position:absolute; inset:0; pointer-events:none }
-#game::before { z-index:-3; background:url("assets/dustfall.png") center / 100% 100% no-repeat; filter:brightness(.86) saturate(.77) }
-#game.meadow::before { background-image:url("assets/meadow.png"); filter:brightness(.83) saturate(.78) }
+#backdrop,#game::after { content:""; position:absolute; inset:0; pointer-events:none }
+#backdrop { z-index:-3; background:url("assets/dustfall.png") center / 100% 100% no-repeat; filter:brightness(.86) saturate(.77); image-rendering:pixelated }
+#game.meadow #backdrop { background-image:url("assets/meadow.png"); filter:brightness(.83) saturate(.78) }
 #game::after { z-index:-2; background:linear-gradient(#090a0ee0,#1a12114a 14%,transparent 34% 63%,#160f1366 83%,#09090ada),
   radial-gradient(ellipse at center,transparent 32%,#2b100e30 65%,#100c0d85) }
 canvas { display:block; pointer-events:none; image-rendering:pixelated }
@@ -86,26 +86,25 @@ time { font-size:1.94em; letter-spacing:.03em; line-height:.91 }
 .army-head::after { content:""; flex:1; height:1em; order:1;
   background:repeating-linear-gradient(115deg,transparent 0 .22em,#f2e6c62b .22em .44em);
   mask-image:linear-gradient(90deg,transparent,#000); margin-inline:.35em }
-.formation { order:2; gap:.6em; background:#16191be3; padding:.18em .7em; min-width:8.9em;
+.formation,.size { order:2; gap:.6em; background:#16191be3; padding:.18em .7em; min-width:8.9em;
   border:1px solid #0d1117; box-shadow:inset 0 0 0 1px #b5a58785,0 1px #c4bc9f52; border-radius:1px }
-.formation span { font-size:1.36em; flex:1; text-align:left }
+.size { order:0; min-width:4em; padding-inline:.4em; color:var(--gold) }
+.formation span,.size span { font-size:1.36em; flex:1; text-align:left }
 .formation canvas { width:1.42em }
 .roster { display:grid; grid-template-columns:repeat(6,1fr); gap:.17em }
 .company { position:relative; display:flex; flex-direction:column; min-width:0; background:radial-gradient(ellipse at center,#555347 0%,#222324 80%);
   box-shadow:inset 0 1px #65635c,0 1px #646156; padding:.56em 0 .22em; border-radius:1px }
 .company.empty canvas { opacity:.45 }
 .company::after { content:"+"; position:absolute; top:.07em; left:.2em; font-size:1.03em; color:var(--gold); line-height:1 }
-.company[aria-expanded=true],.formation[aria-expanded=true] { box-shadow:inset 0 0 0 2px var(--gold) }
+.company[aria-expanded=true],.army-head button[aria-expanded=true] { box-shadow:inset 0 0 0 2px var(--gold) }
 .company canvas { width:3.4em; max-width:87%; margin:0 auto .1em; filter:drop-shadow(0 2px #100d0d99) }
 .company span { font-size:1.17em; line-height:1.22 }
 .company output { font-size:1.25em; position:absolute; top:0; right:0; background:#131516e8; line-height:1; padding:0 .19em .08em; color:white; min-width:.84em }
-.playing .company::after,.playing .formation .arrow,.playing #map .arrow,.playing #works { display:none }
 .controls { display:grid; gap:.76em }
 #hint { display:flex; align-items:center; gap:.4em; justify-content:center; height:1.75em; text-align:center; pointer-events:none;
   text-shadow:0 2px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #111 }
 #hint span { font-size:1.34em; white-space:nowrap }
 #hint canvas { width:1.32em }
-.playing #hint { visibility:hidden }
 #start { gap:.45em; height:3.98em; padding:.03em 0 .23em; color:#fff1cb; border:3px solid #160f0c;
   background:linear-gradient(#c8492f,#a52c21 48%,#92211b 50%,#741610); text-shadow:0 3px #491011;
   box-shadow:inset 0 0 0 2px #dc955d,inset 0 4px #fead70,inset 0 -6px #5c1914,0 3px #2a1614,0 5px #140f0d,0 9px #160f0e65 }
@@ -124,7 +123,9 @@ time { font-size:1.94em; letter-spacing:.03em; line-height:.91 }
 .variant small { color:#d0bfa7; font-size:1.05em }
 .variant button { height:2.26em; width:2.26em; box-shadow:var(--edge) }
 .variant button span { font-size:1.66em }
-.variant output { font-size:1.4em; min-width:1em; text-align:center }
+.variant input { font:inherit; font-size:1.4em; width:2.3em; padding:.12em 0; text-align:center; color:var(--light); background:#161616; border:1px solid #645641; appearance:textfield }
+.variant input::-webkit-inner-spin-button,.variant input::-webkit-outer-spin-button { appearance:none }
+#editor p { font-size:1.08em; color:#ebd3a9; padding:.35em .25em .05em; text-align:center }
 .variant button:disabled { opacity:.35 }
 .choices { display:grid; grid-template-columns:repeat(4,1fr); gap:.24em; margin-top:.3em }
 .choices button { display:grid; justify-items:center; gap:.25em; padding:.62em; box-shadow:var(--edge) }
@@ -148,7 +149,7 @@ kbd { font-family:inherit; background:#161616; padding:.1em .3em; border-bottom:
 .map-list img { width:100%; display:block; margin-bottom:.3em; aspect-ratio:16/9 }
 #error { background:#3f2224; white-space:normal }
 @media (max-aspect-ratio:6/5) {
-  #game::before { background-size:auto 100% }
+  #backdrop { background-size:auto 100% }
 }
 @media (max-width:850px), (max-aspect-ratio:5/6) {
   #game { font-size:clamp(10px,min(2.75vw,1.58dvh),19px) }
@@ -166,6 +167,8 @@ kbd { font-family:inherit; background:#161616; padding:.1em .3em; border-bottom:
   .army-head h2 { font-size:1.36em }
   .formation { padding:.16em .43em; min-width:6.7em; gap:.26em }
   .formation span { font-size:1.2em }
+  .size { min-width:3.2em; gap:.22em; padding:.14em .25em }
+  .size span { font-size:1.2em }
   .formation canvas { width:1.18em }
   .roster { grid-template-columns:repeat(3,1fr) }
   .company { padding-top:.24em }
@@ -223,4 +226,56 @@ kbd { font-family:inherit; background:#161616; padding:.1em .3em; border-bottom:
   #workshop { top:8em }
   #clock { height:3.52em }
   #clock time { font-size:1.6em }
+}
+#camera { position:absolute; top:5.44em; right:1.48em; display:flex; gap:.28em }
+#camera button { width:2.66em; height:2.45em; box-shadow:var(--edge),0 2px var(--ink) }
+#camera button span { font-size:1.93em; line-height:1; padding-bottom:.09em }
+#camera button:disabled { color:#948978 }
+#fit i { width:1.22em; height:1.02em; border:.16em solid var(--light);
+  clip-path:polygon(0 0,40% 0,40% 32%,60% 32%,60% 0,100% 0,100% 40%,70% 40%,70% 60%,100% 60%,100% 100%,60% 100%,60% 70%,40% 70%,40% 100%,0 100%,0 60%,30% 60%,30% 40%,0 40%) }
+/* The deployment panels fold away, keeping the center clear for tracking. */
+.playing .army,.playing .map-tools,.playing #conditions,.playing #hint,.playing h1,
+.playing .bar,.playing:not(.paused) nav,.playing:not(.finished) #start span { display:none }
+.playing nav { margin-left:auto }
+.playing #field { cursor:grab }
+.playing .head-center { top:1em; font-size:max(.9em,12px) }
+.playing #clock { border:none; box-shadow:none; min-width:4.8em; background:none; height:auto; padding:0 }
+.playing #clock span { font-size:.93em }
+.playing #clock time { font-size:1.35em }
+.playing .side span { min-width:1.34em }
+.playing .side canvas { width:2.1em; margin-left:-1.55em }
+.playing .side.red canvas { margin:0 -1.55em 0 0 }
+.playing #score { background:#1a1918db; box-shadow:inset 0 0 0 1px #675641,0 2px #15100e88 }
+.playing #dock { display:flex; justify-content:center; bottom:max(1em,env(safe-area-inset-bottom)); font-size:max(.9em,12px) }
+.playing .controls { display:flex; align-items:center; gap:.42em }
+.playing:not(.finished) #start { height:2.84em; width:2.84em; padding:0; border:2px solid var(--ink); box-shadow:var(--edge),var(--shadow); background:var(--metal) }
+.playing:not(.finished) #start canvas { width:1.7em; filter:none }
+.finished #start { width:10em; height:2.84em; font-size:1em }
+.finished #start span { font-size:1.75em }
+.finished #start canvas { width:1.7em }
+.playing #camera { top:auto; bottom:max(1em,env(safe-area-inset-bottom)); font-size:max(.9em,12px) }
+.playing #camera button { height:2.84em }
+@media (max-width:850px), (max-aspect-ratio:5/6) {
+  #game:not(.playing) #camera { top:15em; left:1em; right:auto; flex-direction:column }
+  #camera button { width:2.84em; height:2.84em }
+  .army-head { flex-wrap:wrap }
+  .army-head h2 { font-size:1.27em }
+}
+@media (max-width:565px) {
+  .playing #camera { bottom:5.25em; right:.7em; flex-direction:column }
+  .playing.paused nav { margin-top:4em }
+  .variant small { font-size:.98em }
+  .variant .portrait { width:2.65em }
+  .variant { gap:.25em }
+  .formation { min-width:5.55em }
+  .formation canvas { display:none }
+  .finished #start canvas { display:none }
+  .finished #start { width:7.5em }
+}
+@media (max-height:550px) and (min-aspect-ratio:6/5) {
+  #game:not(.playing) #camera { top:4.7em; right:1em; left:auto; flex-direction:row }
+}
+@media (max-width:365px) {
+  .army-head .suffix { display:none }
+  .army-head .formation { min-width:5em }
 }

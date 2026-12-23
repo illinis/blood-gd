@@ -7,18 +7,27 @@ const types = [
   ['Guards','Shielded · anti-cavalry'], ['Bowmen','Long-range arrows'], ['Lancers','Charge enemy archers'],
   ['Riflemen','Bolt-action rifles'], ['Crossbows','Armour-piercing bolts'], ['Dragoons','Mounted riflemen'],
   ['Storm mages','Lightning vs. machines'], ['Dire wolves','Fast melee attacks'], ['Tanks','Armoured machine guns'],
-  ['Fire mages','Flames vs. beasts'], ['Rune golems','Heavy melee strikes'], ['Walkers','Mobile twin guns']
+  ['Fire mages','Flames vs. beasts'], ['Rune golems','Heavy melee strikes'], ['Walkers','Mobile twin guns'],
+  ['Torchbearers','Light the way at night'], ['Dune scorpions','Armoured pincers'],
+  ['Rail crawlers','Long-range railguns'], ['Sand wyrms','Massive jaws'], ['Pulse sentries','Rapid beam fire']
 ];
 const groups = [
-  ['Infantry',3,0], ['Archers',1,4], ['Cavalry',2,5],
-  ['Mages',6,9], ['Beasts',7,10], ['Machines',8,11]
+  ['Infantry',3,0,12], ['Archers',1,4], ['Cavalry',2,5],
+  ['Mages',6,9], ['Beasts',7,10,13,15], ['Machines',8,11,14,16]
 ];
-const defaults = [3,3,3,6,1,1,1,2,2,1,0,1];
+const defaults = [6,5,4,9,2,2,2,3,1,2,1,1,5,2,1,1,1];
+const kindsPerArmy=types.length, armyLimit=500, fieldX=915, fieldY=429;
+const bigKinds=new Set([2,5,8,10,11,13,14,15,16]);
+const metalKinds=new Set([8,10,11,14,16]);
+const largeUnit=k=>bigKinds.has(k);
+const mechanical=k=>metalKinds.has(k);
 const roster = [...defaults,...defaults];
 const formations = ['Ranks','Line','Wedge','Column'];
 const shapes = [0,0];
 const sides = ['Blue','Red'];
-const header = 64, stride = 24, lengthInFloats = 43058;
+// Shared float offsets in src/battle.blood. Two 17-kind rosters precede
+// 1000 records, twelve earthworks, then two 161 × 121 sand buffers.
+const countsAt=64, header=100, stride=24, worksAt=24100, lengthInFloats=63538;
 const slot = j => header+j*stride;
 const rate = 30;
 const maps = $('#maps'), fieldWeather = $('#weather');
@@ -49,7 +58,7 @@ function simulate(command) {
 // Blood places a fresh roster before any manual position overrides.
 function deploy() {
   clearSelection();
-  state.set(roster);
+  state.set(roster,countsAt);
   state[24] = 1 + Math.floor(Math.random()*65535);
   state.set(shapes,30);
   state[33]=Number($('#game').classList.contains('desert'));
@@ -64,35 +73,39 @@ function deploy() {
   const numbers=Array(roster.length).fill(0);
   for (let j=0;j<state[25];j++) {
     const i=slot(j), side=state[i+4], kind=state[i+5];
-    const key=kind+'-'+numbers[side*12+kind]++;
+    const key=kind+'-'+numbers[side*kindsPerArmy+kind]++;
     actors.push({i,side,kind,key,x:state[i],y:state[i+1],dir:side?-1:1,view:0,moving:false,wound:0,status:0});
   }
   restorePositions();
   setPhase('setup');
+  Camera.fit();
 }
 
 function setPhase(next) {
+  const wasDeploying=phase==='setup';
   phase=next;
   const locked=phase!=='setup';
   $('#map').disabled=locked;
   if(locked) stopBuilding();
   if(locked) { closeEditor(); clearSelection(); }
   $('#game').classList.toggle('playing',phase!=='setup');
+  $('#game').classList.toggle('paused',phase==='paused');
+  $('#game').classList.toggle('finished',phase==='finished');
   const [label,art] = {
     setup:['Start Battle','swords'], running:['Pause','pause'],
     paused:['Resume','play'], finished:['Rematch','swords']
   }[phase];
   start.querySelector('span').textContent=label;
   start.title=label+' (Space)';
+  start.setAttribute('aria-label',label);
   Art.icon(start.querySelector('canvas'),art);
   $('#outcome').hidden=phase!=='finished';
+  if(wasDeploying || phase==='setup' || phase==='finished') Camera.resize();
   updateHUD();
 }
 
 function updateHUD() {
-  const alive=Array(24).fill(0);
-  for (const actor of actors) if (state[actor.i+2]>0 && actor.status!==3) alive[actor.side*12+actor.kind]++;
-  updatePanels(alive);
+  if(phase==='setup') updatePanels(roster);
   health.forEach((group,t)=>{
     group.querySelector('span').textContent=state[27+t];
     const total=t?state[25]-state[32]:state[32];
@@ -129,9 +142,8 @@ function finish(result) {
   icon.hidden=win===2;
   $('#outcome h2').textContent=win===2?'Draw':sides[win]+' Army wins!';
   const count=win===2?0:state[27+win];
-  $('#outcome p').textContent=(win===2?'Both armies withdrew or fell':count+' left standing')+' · '+$('#day').textContent+' · '+$('#timer').textContent;
-  $('#losses').textContent=(state[33]?'Lost to sand   '+state[40]+' blue · '+state[41]+' red\n':'')+
-    'Escaped   '+state[42]+' blue · '+state[43]+' red';
+  $('#outcome p').textContent=(win===2?'Both armies fell':count+' alive')+' · '+$('#day').textContent+' · '+$('#timer').textContent;
+  $('#losses').textContent=state[33]?'Lost to sand   '+state[40]+' blue · '+state[41]+' red':'';
   [330,415,494,660].forEach((hz,i)=>tone(hz,.45,.06,'triangle',i*.11));
 }
 
@@ -141,18 +153,19 @@ function step() {
   let hit=false, shot=false;
   for (const actor of actors) {
     const {i,kind}=actor, x=state[i], y=state[i+1];
-    actor.moving=Math.abs(actor.x-x)+Math.abs(actor.y-y)>.4;
+    if(actor.status>=4) continue;
+    actor.moving=Math.abs(actor.x-x)+Math.abs(actor.y-y)>.14;
     actor.x=x; actor.y=y;
     rememberInjury(actor,tick);
     if (tick===state[i+9] && state[i+16]!==5) {
       hit=true;
       for(let n=0;n<(state[i+2]===0?9:3);n++) {
         dust.push({x,y,dx:Math.random()*3-1.5,dy:-Math.random()*2,t:tick,
-          color:state[i+18]>0?'#e3a96a':![8,10,11].includes(kind)?(n%2?'#821622':'#b7231d'):n?'#ffbe39':'#fffde0'});
+          color:state[i+18]>0?'#e3a96a':!mechanical(kind)?(n%2?'#821622':'#b7231d'):n?'#ffbe39':'#fffde0'});
       }
     }
-    if (state[i+2]<=0 || actor.status===3) continue;
-    if (state[i+8]===tick && [1,3,4,5,6,8,9,11].includes(kind)) {
+    if (state[i+2]<=0) continue;
+    if (state[i+8]===tick && [1,3,4,5,6,8,9,11,14,16].includes(kind)) {
       shot=true;
       actor.aim=state[i+7];
     }
@@ -173,25 +186,6 @@ function step() {
   if (result) finish(result);
   else if (before!==state[27]+state[28] || tick%rate===0) updateHUD();
   else if(tick%3===0) updateSky();
-}
-
-function resize() {
-  const top=Math.max($('.map-tools').getBoundingClientRect().bottom,$('#conditions').getBoundingClientRect().bottom);
-  const bottom=$('#dock').getBoundingClientRect().top;
-  if (!$('#editor').hidden) positionEditor();
-  const available=bottom-top;
-  portrait=available>innerWidth*.91;
-  const scale=portrait ? Math.min(innerWidth/464,available/494)
-    : Math.max(.25, Math.min(innerWidth/720, available/228));
-  // Keep integer sprite coordinates and a common pixel grid at any DPI.
-  canvas.width=Math.round(innerWidth/scale);
-  canvas.height=Math.round(innerHeight/scale);
-  fieldWeather.width=canvas.width;
-  fieldWeather.height=canvas.height;
-  ctx.imageSmoothingEnabled=false;
-  cx=Math.round(canvas.width*.5);
-  cy=Math.round((top+available*.51)/scale);
-  anchorFlags();
 }
 
 // Turn the camera around the ground plane in portrait mode. Both armies
@@ -226,10 +220,27 @@ function arrow(actor,tick) {
 function tracer(a,tick) {
   if(a.aim===undefined || state[a.i+11]) return;
   const age=tick-state[a.i+8], magic=a.kind===6;
-  if(age>(magic?5:2) || ![3,5,6,8,11].includes(a.kind)) return;
+  const rail=a.kind===14, pulse=a.kind===16;
+  if(age>(magic?5:rail?4:2) || ![3,5,6,8,11,14,16].includes(a.kind)) return;
   const target=actors[a.aim];
   const miss=state[a.i+17]===state[a.i+8];
   const dx=target.sx-a.sx, dy=target.sy-a.sy+(miss?24:0);
+  if(rail || pulse) {
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    ctx.globalAlpha=1-age/(rail?5:3);
+    ctx.beginPath();
+    ctx.moveTo(a.sx+a.dir*11,a.sy-13);
+    ctx.lineTo(a.sx+dx,a.sy+dy-10);
+    ctx.lineWidth=rail?5:3;
+    ctx.strokeStyle=rail?'#5bd8ff41':'#ff602042';
+    ctx.stroke();
+    ctx.lineWidth=1;
+    ctx.strokeStyle=rail?'#bcf4ff':'#ffb76c';
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   const n=Math.ceil(Math.hypot(dx,dy));
   for (let i=0;i<n;i++) {
     const p=i/n;
@@ -243,6 +254,23 @@ function tracer(a,tick) {
   }
 }
 
+// A retinue of a thousand units shares two contact-shadow sprites.
+function shadowStamp(half) {
+  const image=document.createElement('canvas');
+  image.width=half*2+2;
+  image.height=9;
+  const g=image.getContext('2d');
+  g.fillStyle='#1c251669';
+  for(let row=-4;row<=4;row++) {
+    const r=Math.round(half*Math.sqrt(1-row*row/21));
+    g.fillRect(half-r+1,row+4,2*r,1);
+  }
+  g.fillStyle='#2c221c55';
+  g.fillRect(4,3,half*2-8,3);
+  return image;
+}
+const smallShadow=shadowStamp(10),largeShadow=shadowStamp(14);
+
 function draw() {
   const tick=state[26];
   ctx.clearRect(0,0,canvas.width,canvas.height);
@@ -250,7 +278,7 @@ function draw() {
   Cover.draw(ctx,state,screenAt,ghost);
   if(state[36]) {
     // Leave the uniforms a little brighter than the ground in moonlight.
-    ctx.fillStyle='rgba(3,10,35,'+state[36]*.37+')';
+    ctx.fillStyle='rgba(3,10,35,'+state[36]*.59+')';
     ctx.fillRect(0,0,canvas.width,canvas.height);
   }
   for (const a of actors) {
@@ -262,23 +290,22 @@ function draw() {
     a.view=Math.abs(dy)>Math.abs(dx)*.61?Math.sign(dy):0;
   }
   drawAftermath(tick);
-  const live=actors.filter(a=>state[a.i+2]>0 && a.status!==3).sort((a,b)=>a.sy-b.sy);
+  const live=actors.filter(a=>state[a.i+2]>0 && a.sx>=-140 && a.sx<=canvas.width+140 &&
+    a.sy>=-140 && a.sy<=canvas.height+140).sort((a,b)=>a.sy-b.sy);
+  const clock=reduceMotion?0:displayTime;
+  Lighting.prepare(live,clock,state[36],state,portrait);
+  Lighting.ground(ctx);
   for (const a of live) {
     const {sx:x,sy:y}=a;
-    const half=[2,5,8,10,11].includes(a.kind)?14:10;
-    ctx.fillStyle='#1c251669';
-    for (let row=-4;row<=4;row++) {
-      const r=Math.round(half*Math.sqrt(1-row*row/21));
-      ctx.fillRect(x-r+1,y+row,2*r,1);
-    }
-    ctx.fillStyle='#2c221c55';
-    ctx.fillRect(x-half+4,y-1,half*2-8,3);
+    const shadow=largeUnit(a.kind)?largeShadow:smallShadow;
+    ctx.drawImage(shadow,x-shadow.width/2+1,y-4);
   }
-  if(phase==='setup') drawSelection();
-  const clock=reduceMotion?0:displayTime;
-  for (let t=0;t<2;t++) {
-    const {x,y}=flags[t];
-    Art.banner(ctx,x,y,t,clock+t*.1);
+  if(phase==='setup') {
+    drawSelection();
+    for (let t=0;t<2;t++) {
+      const {x,y}=flags[t];
+      Art.banner(ctx,x,y,t,clock+t*.1);
+    }
   }
   for (const a of live) {
     const {i,side,kind,dir,view}=a;
@@ -288,18 +315,25 @@ function draw() {
     const gait=a.moving?1+Math.floor((tick+i)/(crawling?6:4))%4:0;
     const bob=!gait && !crawling && Math.sin(clock*2+i*.37)>.56 ? 1:0;
     const sprite=Troops.pose(side,kind,gait,attacking,view,a.wound,crawling);
-    const jump=attacking && [0,2,7,10].includes(kind) ? Math.round(Math.sin(swing*.5)*3):0;
+    const jump=attacking && [0,2,7,10,13,15].includes(kind) ? Math.round(Math.sin(swing*.5)*3):0;
     ctx.setTransform(dir,0,0,1,x+jump*dir,y-bob);
-    if (struck<3) ctx.globalAlpha=.62;
-    ctx.drawImage(sprite,-Troops.origin,-Troops.ground);
+    const tracked=Camera.target;
+    // Fade a foreground model only where it would hide the tracked soldier.
+    if(tracked && a!==tracked && y>=tracked.sy && y-tracked.sy<20 && Math.abs(x-tracked.sx)<16) ctx.globalAlpha=.36;
+    else if (struck<3) ctx.globalAlpha=.62;
+    ctx.drawImage(Lighting.lit(sprite,a),-Troops.origin,-Troops.ground);
     ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha=1;
     const h=y-(crawling?15:[0,1,3,4,7].includes(kind)?26:34);
+    if(!tracked && (phase==='setup' || phase==='paused')) drawCondition(a,h-1);
+  }
+  Lighting.glow(ctx);
+  if(Camera.target) {
+    const a=Camera.target, x=a.sx;
+    const h=a.sy-(a.status===2?15:largeUnit(a.kind) || a.kind===12?34:27);
     drawCondition(a,h-1);
-    if (struck<22 || crawling) {
-      ctx.fillStyle='#21171c'; ctx.fillRect(x-7,h,14,3);
-      ctx.fillStyle=side?'#ff674d':'#56caff';
-      ctx.fillRect(x-6,h+1,Math.ceil(12*state[i+2]/state[i+3]),1);
-    }
+    ctx.fillStyle='#21171c'; ctx.fillRect(x-7,h,14,3);
+    ctx.fillStyle=a.side?'#ff674d':'#56caff';
+    ctx.fillRect(x-6,h+1,Math.ceil(12*state[a.i+2]/state[a.i+3]),1);
   }
   // Keep the selected troop visible even when another sprite covers its feet.
   if(phase==='setup' && selection.length===1) {
@@ -319,7 +353,7 @@ function draw() {
     ctx.fillRect(Math.round(x+dt*p.dx),Math.round(y-11+dt*p.dy+.12*dt*dt),dt<7?2:1,2);
   }
   if (!fieldWeather.hidden) Weather.draw(fieldWeather,displayTime,reduceMotion,
-    phase==='setup' ? .55 : state[35],state[36]);
+    phase==='setup' ? .65 : state[35],state[36],state[51],cx-canvas.width/2,cy-canvas.height/2);
   // Small drifting pollen motes over the meadow.
   if (!reduceMotion && $('#game').classList.contains('meadow')) for (let n=0;n<26;n++) {
     const a=clock*.53+n*2.3;
@@ -338,6 +372,7 @@ function frame(now) {
     elapsed+=dt*speed*rate;
     while (elapsed>=1 && phase==='running') { step(); elapsed--; }
   }
+  Camera.update(dt);
   draw();
   requestAnimationFrame(frame);
 }
@@ -346,6 +381,7 @@ function setupControls() {
   all('[data-art]').forEach(el=>Art.icon(el,el.dataset.art,+!!el.closest('.red')));
   setupDeployment();
   prepareWorks();
+  Camera.setup();
   start.onclick=toggleBattle;
   $('#map').onclick=()=>maps.showModal();
   const wind=$('#wind');
@@ -368,13 +404,12 @@ function setupControls() {
     maps.close();
     deploy();
     updateWeather();
-    resize();
   });
   $('#reset').onclick=()=>{
     stopBuilding();
     closeEditor();
     if (phase==='setup') {
-      roster.splice(0,24,...defaults,...defaults);
+      roster.splice(0,roster.length,...defaults,...defaults);
       shapes.fill(0);
       works.length=0;
       custom.forEach(m=>m.clear());
@@ -418,7 +453,7 @@ function setupControls() {
        e.clientY<r.top || e.clientY>r.bottom)) dialog.close();
   });
   document.addEventListener('keydown',e=>{
-    if(e.repeat || e.altKey || e.ctrlKey || e.metaKey || dialogs.some(dialog=>dialog.open) || e.defaultPrevented) return;
+    if(e.repeat || e.altKey || e.ctrlKey || e.metaKey || dialogs.some(dialog=>dialog.open) || e.defaultPrevented || e.target.matches('input')) return;
     const key=e.key.toLowerCase();
     const action={' ':start,r:$('#reset'),m:sound,f:fullscreen,'?':$('#help')}[key] ||
       (['1','2','4'].includes(key) && $('[data-speed="'+key+'"]'));
@@ -427,8 +462,8 @@ function setupControls() {
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden && phase==='running') setPhase('paused');
   });
-  window.addEventListener('resize',resize);
-  document.fonts.ready.then(resize);
+  window.addEventListener('resize',Camera.resize);
+  document.fonts.ready.then(Camera.resize);
 }
 
 function runGame() {
@@ -436,7 +471,6 @@ function runGame() {
     loadBattle();
     setupControls();
     deploy();
-    resize();
     requestAnimationFrame(frame);
   } catch(error) {
     $('#error').textContent='Unable to start the battle. '+error.message;

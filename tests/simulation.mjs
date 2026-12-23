@@ -3,20 +3,22 @@ import test from 'node:test';
 import '../battle.js';
 
 const module = new WebAssembly.Module(Buffer.from(globalThis.battleWasm, 'base64'));
-const header = 64, stride = 24, capacity = 43058;
+const countsAt = 64, header = 100, stride = 24, capacity = 63538;
+const works = 24100, sand = 24576;
 const blueSlot = header, redSlot = header + stride; // One-on-one scenarios.
-const kinds = 12, hz = 30;
+const kinds = 17, hz = 30;
 const sum = counts => counts.reduce((a, b) => a + b, 0);
 const army = (...counts) => counts.concat(Array(kinds - counts.length).fill(0));
 const mixed = Array(kinds).fill(2);
-const full = Array(kinds).fill(5);
+const full = Array.from({length:kinds}, (_,i) => Math.floor((500+i)/kinds));
 
 function deploy(blue, red, seed = 1, formations = [0, 0], {desert = false, storm = false} = {}) {
   const api = new WebAssembly.Instance(module, {}).exports;
   api.__wasm_call_ctors?.();
   const ptr = api.blood_alloc(capacity * Float32Array.BYTES_PER_ELEMENT, 16) >>> 0;
   const state = new Float32Array(api.memory.buffer, ptr, capacity);
-  state.set([...blue, ...red, seed]);
+  state.set([...blue, ...red], countsAt);
+  state[24] = seed;
   state.set(formations, 30);
   state[33] = Number(desert);
   state[34] = Number(storm);
@@ -34,29 +36,27 @@ function deploy(blue, red, seed = 1, formations = [0, 0], {desert = false, storm
 // Recount independently from individual soldiers, including the last slot.
 function inspect(state) {
   const living = Array(2 * kinds).fill(0);
-  const escaped = [0, 0], buried = [0, 0];
+  const buried = [0, 0];
   for (let i = 0; i < state[25]; i++) {
     const at = header + i * stride;
     const [x, y, hp, maxHp, team, kind] = state.subarray(at, at + 6);
-    assert.ok(Number.isFinite(x) && Number.isFinite(y), `Invalid position for soldier ${i}`);
-    assert.ok(maxHp > 0 && Number.isFinite(maxHp) && Number.isFinite(hp) && hp <= maxHp);
+    assert.ok(Math.abs(x) <= 915 && Math.abs(y) <= 429, `Invalid position for soldier ${i}`);
+    assert.ok(maxHp > 0 && Number.isFinite(maxHp) && hp >= 0 && hp <= maxHp);
     assert.ok(team === 0 || team === 1);
     assert.ok(Number.isInteger(kind) && kind >= 0 && kind < kinds);
     const status = state[at + 16];
-    if (status === 3) {
-      assert.ok(hp > 0);
-      escaped[team]++;
-    } else if (hp > 0) living[team * kinds + kind]++;
+    assert.ok(hp > 0 ? status <= 2 : status === 4 || status === 5);
+    if (hp > 0) living[team * kinds + kind]++;
     else if (status === 5) buried[team]++;
   }
   assert.equal(state[27], sum(living.slice(0, kinds)));
   assert.equal(state[28], sum(living.slice(kinds)));
-  assert.deepEqual([...state.subarray(40, 44)], [...buried, ...escaped]);
+  assert.deepEqual([...state.subarray(40, 42)], buried);
   return living;
 }
 
-function fight(blue, red, seed, formations) {
-  const { state, step } = deploy(blue, red, seed, formations);
+function fight(blue, red, seed, formations, weather) {
+  const { state, step } = deploy(blue, red, seed, formations, weather);
   for (let tick = 1; tick <= 180 * hz; tick++) {
     const result = step();
     if (!result && tick % hz !== 0) continue;
@@ -74,7 +74,9 @@ function positions(state) {
   for (let i = 0; i < state[25]; i++) {
     const at = header + i * stride;
     const [x, y] = state.subarray(at, at + 2);
-    teams[state[at + 4]].push(`${x},${y}`);
+    const team = state[at + 4];
+    assert.ok(team ? x >= 22 : x <= -22);
+    teams[team].push(`${x},${y}`);
   }
   assert.equal(new Set(teams.flat()).size, state[25], 'Units overlap on deployment');
   return teams.map(team => team.sort().join('|'));
@@ -92,10 +94,9 @@ test('each side can choose any of four distinct formations independently', () =>
   assert.deepEqual(shapes.map(s => s.size), [4, 4]);
 });
 
-test('armies of 1 through 60 deploy with unique positions and start fighting', () => {
-  const counts = n => army(Math.min(20, n), Math.min(20, Math.max(n - 20, 0)), Math.max(n - 40, 0));
-  for (let n = 1; n <= 60; n++) {
-    const game = deploy(counts(n), counts(61 - n), n, [n % 4, (n + 1) % 4]);
+test('armies of 1 through 500 deploy with unique positions and start fighting', () => {
+  for (let n = 1; n <= 500; n++) {
+    const game = deploy(army(n), army(501 - n), n, [n % 4, (n + 1) % 4]);
     positions(game.state);
     assert.equal(game.step(), 0);
     inspect(game.state);
@@ -107,8 +108,8 @@ test('manually positioned guards move from the player-selected coordinates', () 
   state.set([-74, 45], header);
   state.set([74, 45], header + stride);
   assert.equal(step(), 0);
-  assert.ok(state[header] > -74 && state[header] < -70);
-  assert.ok(state[header + stride] < 74 && state[header + stride] > 70);
+  assert.ok(state[header] > -74 && state[header] < -73);
+  assert.ok(state[header + stride] < 74 && state[header + stride] > 73);
   assert.equal(state[header + 1], 45);
   assert.equal(state[header + stride + 1], 45);
 });
@@ -118,16 +119,20 @@ test('identical rosters, formations and seed reproduce the entire final state', 
   assert.deepEqual(replay(), replay());
 });
 
-test('full armies use every slot and resolve in each formation', () => {
+test('500 vs 500 use every slot and fight to complete defeat in each formation', () => {
   for (let f = 0; f < 4; f++) {
     positions(deploy(full, full, 65535, [f, f]).state);
-    fight(full, full, 65535, [f, f]);
+    const storm = f === 0;
+    const {state} = fight(full, full, 65535, [f, f], {desert: storm, storm});
+    assert.equal(state[25], 1000);
+    assert.ok(state[39] >= 2, 'Expected multiple day/night cycles');
+    if (storm) assert.ok(state[40] > 0 && state[41] > 0);
   }
 });
 
 test('invalid rosters and formation choices are rejected', () => {
-  const {state, reset} = deploy(army(20, 20, 20), army(1));
-  for (const [at, value] of [[3, 1], [23, 21], [12, -1], [2, 2.5], [30, 4], [31, -1]]) {
+  const {state, reset} = deploy(army(500), army(1));
+  for (const [at, value] of [[80, 1], [97, 501], [81, -1], [64, 2.5], [30, 4], [31, -1]]) {
     const previous = state[at];
     state[at] = value;
     assert.equal(reset(), -1, `Accepted value ${value} at index ${at}`);
@@ -142,13 +147,13 @@ test('reset reuses the browser buffer without retaining hits or arrows', () => {
   assert.equal(game.reset(), 0);
   assert.deepEqual(game.state, initial);
   const smaller = [...army(0, 1), ...army(1)];
-  game.state.set(smaller);
+  game.state.set(smaller, countsAt);
   assert.equal(game.reset(), 0);
   assert.equal(game.state[25], 2);
   assert.deepEqual(inspect(game.state), smaller);
 });
 
-test('all twelve classes resolve duels against every opposing class', () => {
+test('all seventeen classes resolve duels against every opposing class', () => {
   for (let blue = 0; blue < kinds; blue++) {
     for (let red = 0; red < kinds; red++) {
       const b = army(), r = army();
@@ -174,7 +179,7 @@ function shot({storm = false, distance = 80, cover = 0, wound = 0, tick = 1, rol
   const {state: s, step} = deploy(army(0, 0, 0, 1), army(1), 42, [0, 0], {desert: true, storm});
   s.set([-distance / 2, 0], blueSlot);
   s.set([distance / 2, 0], redSlot);
-  s.set([cover, distance / 2, 0], 3000);
+  s.set([cover, distance / 2, 0], works);
   s[blueSlot + 6] = 0;
   s[blueSlot + 13] = wound;
   s[26] = tick - 1;
@@ -207,6 +212,35 @@ test('night reduces visibility and accuracy, and daylight returns next cycle', (
   assert.equal(day[39], 1);
 });
 
+test('a nearby burning torch restores night sight and aim until its carrier falls', () => {
+  function fire(distance, offset, crawling = false) {
+    const blue = army(), red = army();
+    blue[12] = blue[14] = red[8] = 1;
+    const {state: s, step} = deploy(blue, red);
+    const torch = header, rail = header + stride, tank = header + 2 * stride;
+    s.set([-90, offset], torch);
+    s.set([-90, 0], rail);
+    s.set([-90 + distance, 0], tank);
+    if (crawling) {
+      s[torch + 2] = 1;
+      s[torch + 16] = 2;
+    }
+    s[rail + 6] = 0;
+    s[26] = 259;
+    s[29] = 10;  // The same roll misses in darkness and hits in torchlight.
+    assert.equal(step(), 0);
+    return {light:s[rail + 23], target:s[rail + 7], missed:s[45], damage:s[tank + 3] - s[tank + 2]};
+  }
+  assert.equal(fire(180, 100).target, -1);
+  const lit = fire(180, 24);
+  assert.equal(lit.target, 2);
+  assert.ok(lit.damage > 0);
+  assert.ok(lit.light > fire(180, 56).light);
+  assert.equal(fire(180, 24, true).target, -1);
+  assert.equal(fire(120, 100).missed, 1);
+  assert.equal(fire(120, 24).missed, 0);
+});
+
 test('both earthwork types reduce damage from incoming fire', () => {
   const open = shot();
   for (const cover of [1, 2]) {
@@ -220,12 +254,27 @@ test('both earthwork types reduce damage from incoming fire', () => {
 
 test('wind moves sand without creating or destroying it', () => {
   const {state: s, step} = deploy(army(1), army(1), 91, [0, 0], {desert: true, storm: true});
-  const ground = s.subarray(4096, 4096 + 161 * 121);
+  const ground = s.subarray(sand, sand + 161 * 121);
   const initial = ground.slice(), revision = s[38];
-  for (let tick = 0; tick < 33; tick++) step();
+  assert.ok(Math.max(...ground) > 150);
+  for (let tick = 0; tick < 42; tick++) step();
   assert.ok(s[38] > revision);
   assert.ok(ground.some((h, i) => Math.abs(h - initial[i]) > 1));
   assert.ok(Math.abs(sum(ground) - sum(initial)) < .1);
+});
+
+test('towering dunes raise fear even before the enemy comes into view', () => {
+  const {state:s, step} = deploy(army(1), army(1), 91, [0,0], {desert:true});
+  // Opposing corners of the larger map must also work in the spatial index.
+  s.set([-915, -429], blueSlot);
+  s.set([915, 429], redSlot);
+  s.fill(170, sand, sand + 161 * 60);
+  s.fill(0, sand + 161 * 60, sand + 161 * 121);
+  assert.equal(step(), 0);
+  assert.ok(s[blueSlot] > -915 && s[redSlot] < 915);
+  assert.ok(s[blueSlot + 12] > s[redSlot + 12]);
+  assert.equal(s[blueSlot + 7], -1);
+  assert.equal(s[redSlot + 7], -1);
 });
 
 test('erosion hollows can kill without enemy fire, and both covers protect against sand', () => {
@@ -234,12 +283,12 @@ test('erosion hollows can kill without enemy fire, and both covers protect again
     // Locate a deep hollow on the playable ground, away from the enemy.
     let x, y, lowest = Infinity;
     for (let j = 34; j <= 86; j++) for (let i = 22; i < 80; i++) {
-      const h = s[4096 + j * 161 + i];
-      if (h < lowest) { lowest = h; x = i * 5 - 400; y = j * 5 - 300; }
+      const h = s[sand + j * 161 + i];
+      if (h < lowest) { lowest = h; x = i * 15 - 1200; y = j * 15 - 900; }
     }
     assert.ok(lowest < -6);
     s.set([x, y, 1], blueSlot);
-    s.set([cover, x, y], 3000);
+    s.set([cover, x, y], works);
     step();
     inspect(s);
     return s;
@@ -291,7 +340,7 @@ test('panic triggers retreat and regrouping, while machines and golems stay fear
   const regroup = Math.ceil(s[blueSlot + 15]);
   while (s[26] < regroup) assert.equal(step(), 0);
   assert.equal(s[blueSlot + 16], 0);
-  for (const kind of [8, 10, 11]) {
+  for (const kind of [8, 10, 11, 14, 16]) {
     const machine = wounded(kind, .85, 10).state;
     assert.equal(machine[blueSlot + 12], 0);
     assert.equal(machine[blueSlot + 13], 0);
@@ -300,14 +349,33 @@ test('panic triggers retreat and regrouping, while machines and golems stay fear
   }
 });
 
-test('critically wounded soldiers crawl to safety and leave the active roster alive', () => {
+test('a crawling soldier still counts at the edge until dying of wounds', () => {
   const {state: s, step} = wounded(0, .82, 1);
   assert.equal(s[blueSlot + 16], 2);
-  s[blueSlot] = -302;
+  s[blueSlot] = -914.8;
   assert.equal(step(), 0);
-  assert.ok(s[blueSlot] < -302 && s[blueSlot] > -303);
-  assert.equal(step(), 2);
-  assert.equal(s[blueSlot + 16], 3);
-  assert.equal(s[42], 1);
+  assert.equal(s[blueSlot], -915);
+  let result = 0;
+  for (let t = 0; t < 8 * hz && !result; t++) {
+    assert.equal(s[27], 1);
+    assert.ok(s[blueSlot + 2] > 0);
+    result = step();
+  }
+  assert.equal(result, 2);
+  assert.equal(s[blueSlot + 2], 0);
+  assert.equal(s[blueSlot + 16], 4);
   inspect(s);
+});
+
+test('simultaneous fatal wounds draw only once both armies have no survivors', () => {
+  const {state: s, step} = deploy(army(1), army(1));
+  for (const unit of [blueSlot, redSlot]) s[unit + 2] = .08;
+  assert.equal(step(), 0);
+  assert.equal(step(), 0);
+  inspect(s);
+  assert.equal(step(), 3);
+  assert.equal(s[27] + s[28], 0);
+  const finished = s.slice();
+  assert.equal(step(), 3);
+  assert.deepEqual(s, finished);
 });

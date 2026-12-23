@@ -131,7 +131,7 @@ const Cover = (() => {
     }
     ctx.save();
     ctx.imageSmoothingEnabled=false;
-    for(let i=3000;i<3036;i+=3) {
+    for(let i=worksAt;i<worksAt+36;i+=3) {
       if(state[i]) section(state[i],state[i+1],state[i+2],null);
     }
     if(preview) section(preview.type,preview.x,preview.y,preview);

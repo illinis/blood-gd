@@ -18,16 +18,7 @@ function unproject(sx,sy) {
     return [(px*.27-v*.963/.66)/det,(px*.963+v*.27/.66)/det];
   }
   let [x,y]=groundAt(0);
-  if(state[33]) {
-    for(let z=34;z>=-35;z--) {
-      const [u,v]=groundAt(z);
-      if(Terrain.height(state,u,v)>=z-.5) {
-        x=u;
-        y=v;
-        break;
-      }
-    }
-  }
+  if(state[33]) [x,y]=Terrain.pick(state,px,py,portrait);
   return {sx,sy,x,y};
 }
 
@@ -46,15 +37,14 @@ function updateSky() {
   const twilight=(1-Math.abs(night*2-1))*.28;
   $('#light').style.background=`linear-gradient(#100c16a1,transparent 34%,#170b0e14 60%,#100b11b3),
     linear-gradient(140deg,rgba(193,53,18,${twilight}),transparent),
-    rgba(3,10,35,${.08+.36*night})`;
-  fieldWeather.style.transform=state[51]<0?'scaleX(-1)':'';
+    rgba(3,10,35,${.06+.17*night})`;
 }
 
 const works=[];
 let building=0, ghost=null;
 function syncWorks() {
-  state.fill(0,3000,3036);
-  works.forEach(({type,x,y},n)=>state.set([type,x,y],3000+n*3));
+  state.fill(0,worksAt,worksAt+36);
+  works.forEach(({type,x,y},n)=>state.set([type,x,y],worksAt+n*3));
   $('#undo').disabled=$('#clear-works').disabled=!works.length;
 }
 
@@ -98,10 +88,10 @@ function prepareWorks() {
 
 function previewWork(p) {
   const side=Math.sign(p.x);
-  const x=side*clamp(Math.abs(p.x),44,278), y=clamp(p.y,-109,109);
+  const x=side*clamp(Math.abs(p.x),44,fieldX-27), y=clamp(p.y,-fieldY+34,fieldY-34);
   const count=works.filter(w=>Math.sign(w.x)===side).length;
   const clear=works.every(w=>Math.abs(w.y-y)>64 || Math.abs(w.x-x-.36*(w.y-y))>30);
-  const valid=count<6 && clear && Math.abs(p.x)>18 && Math.abs(p.x)<312 && Math.abs(p.y)<146;
+  const valid=count<6 && clear && Math.abs(p.x)>18 && Math.abs(p.x)<=fieldX && Math.abs(p.y)<=fieldY;
   ghost={type:building,x,y,valid};
   $('#hint span').textContent=count>=6?'Side limit reached':!valid?'Choose open ground':
     building===1?'Tap to dig a trench':'Tap to place sandbags';
@@ -127,7 +117,7 @@ function rememberInjury(a,tick) {
   const {i,x,y,kind}=a;
   const wound=state[i+13], mode=state[i+16];
   const fresh=wound & ~a.wound;
-  const organic=![8,10,11].includes(kind);
+  const organic=!mechanical(kind);
   if(fresh) for(const part of [1,2,4]) {
     if(fresh & part) fragments.push({sprite:Troops.part(a.side,kind,part),x,y,tick,
       dx:(Math.random()-.5)*42,dy:(Math.random()-.5)*33,part});
@@ -169,7 +159,7 @@ function drawAftermath(tick) {
       ctx.beginPath();
       ctx.rect(-32,-49,64,49-falling*23);
       ctx.clip();
-    } else if([7,8,10,11].includes(a.kind)) {
+    } else if(mechanical(a.kind) || [7,13,15].includes(a.kind)) {
       ctx.globalAlpha*=.55;
     }
     const body=Troops.pose(a.side,a.kind,0,false,a.view,a.wound,!buried && falling>.35);

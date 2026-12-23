@@ -3,34 +3,46 @@
 // the rider and reappear in front as the arm swings.
 const Troops = (() => {
   const size = 64, origin = 28, ground = 50;
-  // Lit, front-facing and shaded faces. Keep cloth conspicuous at game scale.
+  // Reuse the same iron, earth and hide ramps across the army. Most of
+  // the colour belongs to the blue-grey and oxide-red field insignia.
+  const iron=['c4c4b9','989e9c','646b70'], steel=['929899','6b7376','4a5057'];
+  const hide=['8d755b','655440','473b33'], sand=['d5bb8f','a58a63','73583e'];
   const palette = {
-    iron: ['e6ebe6','bfcada','75849a'], steel: ['adb9c2','7c8995','545c6b'],
-    bright: ['fffcdf','e9eff1','c5d4d9'], mail: ['6d7879','46525d','2f3743'],
+    iron, steel, bright: ['f1e6ca','dcd5bf','a69e8a'], mail: ['65676a','3f454c','272d35'],
     wound: ['932637','6b1926','46151d'],
-    black: ['322e32','212029','14141a'], leather: ['966341','6b412b','4b2b23'],
-    oak: ['dda45a','a96933','784128'], gold: ['ffeba0','ffc34a','bc7928'],
-    skin: ['f8d19c','efb97b','bf7948'], mane: ['573429','37232a','211b1e'],
-    coat: ['b56939','914629','693025'], muzzle: ['e9ce9f','c19b71','98704b'],
-    blue: ['77c9ff','348af5','225bc6'], navy: ['244cc1','193b8c','122b63'],
-    red: ['ff7960','ee3431','c61e32'], wine: ['cb2837','9e1729','681629'],
-    slate: ['837f84','655f63','484349'], fur: ['9b9daf','696779','4e4c5f'],
-    olive: ['838167','62634f','494a38'], brass: ['e5c777','be9056','9c6836'],
-    aether: ['efffff','7df5ff','29d4ed'], ember: ['ffffb2','ffb42f','ff5a22']
+    black: ['343134','222226','15151a'], leather: hide, oak: sand, gold: sand,
+    skin: ['e3c199','c4966c','976849'], mane: ['473b33','30272a','211b1e'],
+    coat: hide, muzzle: sand, brass: sand,
+    blue: ['8eb9d9','4b83b3','325c8e'], navy: ['39648b','264467','182c48'],
+    red: ['ee9072','c4513d','922f2a'], wine: ['983c32','712b27','481e1d'],
+    slate: steel, fur: steel, olive: ['89856a','625e4d','474437'],
+    aether: ['daf7eb','a1dcdb','4c8d9e'], ember: ['fff5b9','ffb334','ef6020']
   };
   const poses = new Map();
+  const yawFor = view => view === 0 ? 0.63 : view > 0 ? 1.22 : -0.52;
+  const tilt = .46, up = Math.sqrt(1-tilt*tilt);
+  const torchX=10, torchY=3, torchZ=26;
+  // Ground and flame use the same projection as the brazier in the model.
+  function torchOffset(view) {
+    const c=Math.cos(yawFor(view)), s=Math.sin(yawFor(view));
+    const x=Math.round(c*torchX+s*torchY), y=Math.round(tilt*(s*torchX-c*torchY));
+    return {x,y,flame:y-Math.round(up*torchZ)};
+  }
 
   // A wounded rider retains the uniform but leaves the horse to crawl.
   const ARM=1, LEG=2, HEAD=4;
   function render(team, kind, gait, attack, view, wound, crawling, detached=0) {
     const image = document.createElement('canvas');
     image.width = image.height = size;
-    const ctx = image.getContext('2d');
+    const ctx = image.getContext('2d',{willReadFrequently:true});
     const pixels = ctx.createImageData(size, size);
     const colors = new Uint32Array(pixels.data.buffer);
     const depths = new Float32Array(size * size).fill(-Infinity);
-    const yaw = view === 0 ? 0.63 : view > 0 ? 1.22 : -0.52;
-    const c = Math.cos(yaw), s = Math.sin(yaw), tilt = 0.46, up = Math.sqrt(1 - tilt * tilt);
+    // Horizontal surface normals for side lighting. Zero is unpainted,
+    // -1 and 1 are side faces, 2 is a horizontal face.
+    const normals = image.normals = new Int8Array(size*size);
+    const yaw = yawFor(view);
+    const c = Math.cos(yaw), s = Math.sin(yaw);
     const project = (x, y, z) => [
       origin + c*x + s*y, ground + tilt*(s*x - c*y) - up*z,
       up*(s*x - c*y) + tilt*z
@@ -38,7 +50,7 @@ const Troops = (() => {
 
     // A projected rectangle is a parallelogram. Its local coordinates also
     // interpolate the depth at each pixel center.
-    function face(a, b, d, hex) {
+    function face(a, b, d, hex, normal) {
       const ux=b[0]-a[0], uy=b[1]-a[1], vx=d[0]-a[0], vy=d[1]-a[1];
       const det = ux*vy - vx*uy;
       if (Math.abs(det) < 0.001) return;
@@ -54,7 +66,7 @@ const Troops = (() => {
         if (u < 0 || u > 1 || v < 0 || v > 1) continue;
         const z = a[2]+(b[2]-a[2])*u+(d[2]-a[2])*v;
         const p=y*size+x;
-        if (z >= depths[p]) { depths[p]=z; colors[p]=ink; }
+        if (z >= depths[p]) { depths[p]=z; colors[p]=ink; normals[p]=normal; }
       }
     }
 
@@ -75,9 +87,9 @@ const Troops = (() => {
       const front=s>0?x1:x0;
       const [light,mid,shade] = palette[paint];
       const a=project(x0,near,top), u=project(x1,near,top), v=project(x0,far,top);
-      face(a,u,v,light);
-      face(a,u,project(x0,near,floor),shade);
-      face(project(front,near,top),project(front,far,top),project(front,near,floor),mid);
+      face(a,u,v,light,2);
+      face(a,u,project(x0,near,floor),shade,s>0?-1:1);
+      face(project(front,near,top),project(front,far,top),project(front,near,floor),mid,s>0?1:-1);
     }
 
     function horse() {
@@ -94,7 +106,6 @@ const Troops = (() => {
       // Saddle blanket, followed by the neck, eyes and bridle.
       box(-7,-4.5,6,12,9,6,trim);
       box(-7,-4.7,7,12,9.4,4,cloth);
-      box(-7,-4.8,6.6,12,9.6,.8,'brass');
       box(-6,-3.5,11,10,7,2,'leather');
       box(4,-3.5,8,5,7,7,hide);
       box(4,-2,12,3,4,5,'mane');
@@ -107,7 +118,6 @@ const Troops = (() => {
       box(10.6,-3.4,15.8,1,6.8,1,'bright');
       box(12,-1,13,1.2,2,5,'iron');
       box(8,-3.3,12,1.3,6.6,6,'leather');
-      box(8,-3.7,13,1.7,1,1.5,'brass');
       box(12,-2.8,11,1.1,5.6,3,'mane');
       ox=-1; oz+=7; scale=0.92;
     }
@@ -125,11 +135,10 @@ const Troops = (() => {
         box(x-1.6,y,1.5,3,3,3.6+bob,pants);
       }
       if (!mounted) oz+=bob;
-      if (attack) ox+=gunner?-0.7:1.3;
+      if (attack && kind!==12) ox+=gunner?-0.7:1.3;
       box(-3,-3.6,4,6,7.2,6,trim);
       box(-3,-3.8,5,6.2,7.6,5,cloth);
       box(-3,-4,6,6.5,8,1.4,'leather');
-      box(3,-1,6,1,2,1.5,'brass');
       box(-4,-3.5,4,1.4,7,7,cloth);
       if (lostLeg) box(-3,-4,3,3,1,2,'wound');
       if (lostArm) {
@@ -235,7 +244,6 @@ const Troops = (() => {
       box(-6.5,-4,5,3.5,8,7,trim);
       box(-7,-4.2,10,3,8.4,2,cloth);
       box(-7,-4.6,12,3,9.2,2.6,'muzzle');
-      box(-7.1,-1,7,1,2,3,'brass');
       if (lostArm) oy=7;
       box(-2,-5.7,6,5,3,5,cloth);
       box(3,-5,8,5,2,2,'muzzle');
@@ -247,7 +255,7 @@ const Troops = (() => {
       for(let n=0;n<19+offset;n++) {
         const wooden=n<12, height=n<5?3:wooden?2:1.4;
         box(n,-4.5,z+n*rise,1.7,wooden?2:1.5,height,
-          n===5 || n===11 ? 'brass' : wooden?'leather':'mail');
+          wooden?'leather':'mail');
         if(n>6) box(n,-4.4,z+n*rise+height,1.5,1.2,.7,'steel');
       }
       box(17+offset,-4.5,z+(17+offset)*rise,1.2,2,3,'black');
@@ -286,8 +294,28 @@ const Troops = (() => {
       box(-2,-6,3,8,1.6,3,'mail');
       box(-2,-6.3,5.5,8,.8,6.6,cloth);
       box(-1,-6.3,4.5,6,.8,2,trim);
-      for(let n=-3;n<=3;n++) box(2+n,-6.6,9-Math.abs(n)*.61,1,.8,1.5,'gold');
+      box(1,-6.6,5,2,.8,7,'iron');
       ox+=.8;
+    }
+
+    function torchbearer() {
+      // A heavy mantle, fighting knife and a caged oil torch held high.
+      box(-5,-4,2,3,8,9,trim);
+      box(-5.5,-4.5,9,7,9,3,cloth);
+      if (!lostArm) {
+        box(0,-5,7,6,3,3,'leather');
+        box(5,-5,6,2,3,4,'black');
+        if (attack) box(7,-4.5,8,9,1.5,2,'iron');
+        else box(6,-4.5,9,2,1.5,6,'iron');
+      }
+      box(1,2,8,6,3,3,cloth);
+      box(6,2,9,5,3,4,'leather');
+      const x=torchX,y=torchY;
+      box(x-1,y-1,4,2,2,17,'oak');
+      box(x-2,y-2,18,4,4,5,'black');
+      box(x-3,y-3,21,6,6,2,'iron');
+      box(x-2,y-2,23,4,4,5,'ember');
+      box(x-2,y-1,27,2,2,4,'ember');
     }
 
     // The head is a submodel shared by upright, prone and detached poses.
@@ -376,7 +404,7 @@ const Troops = (() => {
 
     if (detached) detachedPart();
     else if (crawling) prone();
-    else if (kind>=6 && !(mage && wound)) {
+    else if (kind>=6 && kind!==12 && !(mage && wound)) {
       drawSpecial({kind,box,gait,attack,view,cloth,trim,bob,stride});
     } else {
       uniform();
@@ -389,7 +417,8 @@ const Troops = (() => {
         box(7,1,18,4,4,2,'brass');
         box(7,1,20,4,4,4,kind===9?'ember':'aether');
         if (!lostArm) box(1,-5,7,5,2.5,3,'brass');
-      } else if (archer) bow();
+      } else if (kind===12) torchbearer();
+      else if (archer) bow();
       else if (crossbow) arbalest();
       else if (gunner) rifle();
       else guard();
@@ -405,13 +434,14 @@ const Troops = (() => {
   }
 
   function pose(team, kind, gait=0, attack=false, view=0, wound=0, crawling=false) {
-    if (kind===7 || kind===8 || kind===10 || kind===11) {
+    if (kind===7 || kind===8 || kind===10 || kind===11 || kind>=13) {
       wound=0;
       crawling=false;
     }
     if (wound&HEAD) gait=0;
     if (crawling || (wound&HEAD)) attack=false;
-    const key=[team,kind,gait,attack,view,wound,crawling].join();
+    const key=team | (kind<<1) | (gait<<6) | (attack<<9) | ((view+1)<<10) |
+      (wound<<12) | (crawling<<15);
     if (!poses.has(key)) poses.set(key,render(team,kind,gait,attack,view,wound,crawling));
     return poses.get(key);
   }
@@ -465,5 +495,5 @@ const Troops = (() => {
       Math.round((canvas.height-h*zoom)/2),Math.round(w*zoom),Math.round(h*zoom));
     ctx.restore();
   }
-  return {pose, part, portrait, origin, ground};
+  return {pose, part, portrait, torchOffset, origin, ground};
 })();

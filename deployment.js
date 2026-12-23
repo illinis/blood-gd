@@ -10,16 +10,17 @@ const coord = (a,x,y)=>{
 function updatePanels(alive) {
   armyPanels.forEach((panel,t)=>{
     const formation=panel.querySelector('.formation');
+    panel.querySelector('.size span').textContent=state[27+t];
     const name=custom[t].size?'Custom':formations[shapes[t]];
     formation.querySelector('span').textContent=name;
     formation.disabled=phase!=='setup';
     formation.title='Formation · '+name;
     Art.icon(formation.querySelector('canvas'),'formation',shapes[t]);
     panel.querySelectorAll('.company').forEach((card,k)=>{
-      const [label,first,second]=groups[k];
-      const one=alive[t*12+first], two=alive[t*12+second];
-      const quantity=one+two;
-      const kind=two>one?second:first;
+      const [label,...kinds]=groups[k];
+      const count=kind=>alive[t*kindsPerArmy+kind];
+      const quantity=kinds.reduce((total,k)=>total+count(k),0);
+      const kind=kinds.reduce((a,b)=>count(a)>=count(b)?a:b);
       if (+card.dataset.kind!==kind) {
         Troops.portrait(card.querySelector('canvas'),t,kind);
         card.dataset.kind=kind;
@@ -27,7 +28,7 @@ function updatePanels(alive) {
       card.disabled=phase!=='setup';
       card.classList.toggle('empty',quantity===0);
       card.querySelector('output').value=quantity;
-      card.title=label+' · '+one+' '+types[first][0]+' / '+two+' '+types[second][0];
+      card.title=label+' · '+kinds.map(k=>count(k)+' '+types[k][0]).join(' / ');
     });
   });
 }
@@ -83,22 +84,56 @@ function chooseShape(t,button) {
   positionEditor();
 }
 
+function chooseSize(t,button) {
+  if(!openEditor(button,t,'army size')) return;
+  const list=document.createElement('div');
+  list.className='choices';
+  const base=t*kindsPerArmy;
+  for(const count of [50,100,250,500]) {
+    const option=document.createElement('button');
+    option.innerHTML='<span>'+count+'</span>';
+    option.setAttribute('aria-pressed',state[27+t]===count);
+    option.onclick=()=>{
+      // Round cumulative proportions so the last rank always totals exactly
+      // the selected size, even with a mixed army and fractional quotas.
+      const total=state[27+t];
+      let sum=0, used=0;
+      for(let i=base;i<base+kindsPerArmy;i++) {
+        sum+=roster[i];
+        const next=Math.round(sum*count/total);
+        roster[i]=next-used;
+        used=next;
+      }
+      custom[t].clear();
+      closeEditor();
+      deploy();
+    };
+    list.append(option);
+  }
+  editor.append(list);
+  editor.insertAdjacentHTML('beforeend','<p>Scale this roster and reapply its formation.</p>');
+  positionEditor();
+}
+
 function chooseTroops(t,group,button) {
   const [name,...kinds]=group;
   if(!openEditor(button,t,name)) return;
   function refresh() {
     const size=state[27+t];
-    editor.querySelector('h2').textContent=sides[t]+' '+name+' · '+size+'/60';
+    editor.querySelector('h2').textContent=sides[t]+' '+name+' · '+size+'/'+armyLimit;
     editor.querySelectorAll('.variant').forEach((row,i)=>{
-      const count=roster[12*t+kinds[i]];
-      row.querySelector('output').value=count;
+      const count=roster[kindsPerArmy*t+kinds[i]];
+      const input=row.querySelector('input');
+      input.value=count;
+      input.max=armyLimit-size+count;
+      input.min=Number(size===count);
       row.querySelector('.move').disabled=count===0;
-      row.querySelector('.add').disabled=count===20 || size>=60;
+      row.querySelector('.add').disabled=size>=armyLimit;
       row.querySelector('.remove').disabled=count===0 || size===1;
     });
   }
   for(const kind of kinds) {
-    const [type,description]=types[kind], index=12*t+kind;
+    const [type,description]=types[kind], index=kindsPerArmy*t+kind;
     const label=sides[t]+' '+type;
     const row=document.createElement('div');
     row.className='variant';
@@ -106,7 +141,7 @@ function chooseTroops(t,group,button) {
       <div class="detail"><strong>${type}</strong><small>${description}</small></div>
       <button class="move" aria-label="Move ${label}" title="Move all ${type}"><canvas width="18" height="18"></canvas></button>
       <button class="remove" aria-label="Remove ${label}"><span>−</span></button>
-      <output aria-label="${label}"></output>
+      <input type="number" step="1" inputmode="numeric" aria-label="${label} count">
       <button class="add" aria-label="Add ${label}"><span>+</span></button>`;
     Troops.portrait(row.querySelector('.portrait'),t,kind);
     Art.icon(row.querySelector('.move canvas'),'move');
@@ -114,17 +149,30 @@ function chooseTroops(t,group,button) {
       closeEditor();
       select(actors.filter(a=>a.side===t && a.kind===kind));
     };
+    const input=row.querySelector('input');
+    function setCount(n) {
+      const previous=roster[index];
+      const count=Number.isFinite(n)?clamp(Math.round(n),+input.min,+input.max):previous;
+      input.value=count;
+      if(count===previous) return;
+      roster[index]=count;
+      for(let i=count;i<previous;i++) custom[t].delete(kind+'-'+i);
+      deploy();
+      refresh();
+      tone(count>previous?560:390);
+    }
+    input.onfocus=()=>input.select();
+    input.onchange=()=>setCount(input.valueAsNumber);
+    input.onkeydown=e=>{
+      if(e.key==='Enter') input.blur();
+      if(e.key==='Escape') input.value=roster[index];
+    };
     for(const delta of [-1,1]) {
-      row.querySelector(delta>0?'.add':'.remove').onclick=()=>{
-        roster[index]+=delta;
-        if(delta<0) custom[t].delete(kind+'-'+roster[index]);
-        deploy();
-        refresh();
-        tone(delta>0?560:390);
-      };
+      row.querySelector(delta>0?'.add':'.remove').onclick=e=>setCount(roster[index]+delta*(e.shiftKey?10:1));
     }
     editor.append(row);
   }
+  editor.insertAdjacentHTML('beforeend','<p>Type a count or Shift-click ± to change by 10.</p>');
   refresh();
   positionEditor();
 }
@@ -149,22 +197,23 @@ function restorePositions() {
     }
     placed.push(a);
   }
-  if(cx!==undefined) anchorFlags();
 }
 
 function anchorFlags() {
+  if(phase!=='setup') return;
   flags.forEach((flag,t)=>{
     const troops=actors.filter(a=>a.side===t);
     if(!troops.length) return;
-    if(phase==='setup' || state[26]===0) {
-      flag.dx=troops.reduce((sum,a)=>sum+a.x,0)/troops.length - (t?172:-172);
-      flag.dy=troops.reduce((sum,a)=>sum+a.y,0)/troops.length;
-    }
-    const [x,y]=project(flag.dx,flag.dy);
-    const bx=portrait?170:249, by=portrait?(t?-136:101):-46;
-    flag.x=clamp(cx+(t?bx:-bx)+x,37,canvas.width-37);
-    flag.y=clamp(cy+by+y,62,cy+(portrait?172:60));
+    const points=troops.map(a=>screenAt(a.x,a.y));
+    const sign=t?1:-1;
+    flag.u=sign*(Math.max(...points.map(p=>sign*(p[0]-cx)))+22);
+    flag.v=points.reduce((sum,p)=>sum+p[1]-cy,0)/troops.length-25;
   });
+  positionFlags();
+}
+
+function positionFlags() {
+  for(const f of flags) { f.x=cx+f.u; f.y=cy+f.v; }
 }
 
 // World-space bounds and collision checks are shared between both cameras.
@@ -172,8 +221,8 @@ function constrain(list,dx,dy) {
   const side=list[0].side;
   const xs=list.map(a=>a.x), ys=list.map(a=>a.y);
   return {
-    x:clamp(dx,(side?22:-305)-Math.min(...xs),(side?305:-22)-Math.max(...xs)),
-    y:clamp(dy,-143-Math.min(...ys),143-Math.max(...ys))
+    x:clamp(dx,(side?22:-fieldX)-Math.min(...xs),(side?fieldX:-22)-Math.max(...xs)),
+    y:clamp(dy,-fieldY-Math.min(...ys),fieldY-Math.max(...ys))
   };
 }
 
@@ -233,7 +282,8 @@ function point(e) {
 function pick(p,group) {
   let nearest=null, distance=Infinity;
   for(const a of actors) {
-    const tall=[2,5,8,10,11].includes(a.kind);
+    if(state[a.i+2]<=0) continue;
+    const tall=largeUnit(a.kind);
     const dx=p.sx-a.sx, dy=p.sy-a.sy+(tall?13:10);
     const d=dx*dx+dy*dy*.7;
     if(d<distance && d<(tall?246:164)) { nearest=a; distance=d; }
@@ -242,7 +292,7 @@ function pick(p,group) {
     const x=(p.sx-f.x)*(t?1:-1);
     return x>=-5 && x<35 && p.sy>f.y-57 && p.sy<f.y-22;
   });
-  if(flagIndex>=0) return actors.filter(a=>a.side===flagIndex);
+  if(phase==='setup' && flagIndex>=0) return actors.filter(a=>a.side===flagIndex);
   if(!nearest) return [];
   return group?actors.filter(a=>a.side===nearest.side && a.kind===nearest.kind):[nearest];
 }
@@ -299,9 +349,10 @@ function drawSelection() {
     const side=selection[0].side?1:-1;
     ctx.save();
     ctx.beginPath();
-    for(const [x,y] of [[22,-143],[305,-143],[305,143],[22,143]]) {
-      const [sx,sy]=project(side*x,y);
-      ctx.lineTo(cx+sx,cy+sy);
+    const corners=[[22,-fieldY],[fieldX,-fieldY],[fieldX,fieldY],[22,fieldY]];
+    for(let k=0;k<4;k++) {
+      const [x,y]=corners[k], [u,v]=corners[(k+1)%4];
+      for(let t=0;t<1;t+=1/64) ctx.lineTo(...screenAt(side*(x+(u-x)*t),y+(v-y)*t));
     }
     ctx.closePath();
     ctx.fillStyle=side<0?'#4167ff20':'#f0262020';
@@ -320,11 +371,16 @@ function drawSelection() {
 function setupDeployment() {
   armyPanels.forEach((panel,t)=>{
     panel.innerHTML=`<div class="army-head">
-      <h2><canvas width="18" height="18"></canvas>${sides[t]} Army</h2>
+      <h2><canvas width="18" height="18"></canvas><span>${sides[t]}<span class="suffix"> Army</span></span></h2>
+      <button class="size" aria-label="${sides[t]} army size" title="Scale this army to 50, 100, 250 or 500 troops" aria-expanded="false">
+        <span></span><i class="arrow"></i>
+      </button>
       <button class="formation" aria-label="${sides[t]} formation" aria-expanded="false">
         <canvas width="18" height="18"></canvas><span></span><i class="arrow"></i>
       </button></div><div class="roster"></div>`;
     Art.icon(panel.querySelector('h2 canvas'),'chevron');
+    const size=panel.querySelector('.size');
+    size.onclick=()=>chooseSize(t,size);
     const formation=panel.querySelector('.formation');
     formation.onclick=()=>chooseShape(t,formation);
     for(const group of groups) {

@@ -1,7 +1,7 @@
 namespace skirmish
 
-// The desert is a 161 by 121 elevation field. A cell spans five world units.
-// 4096..23573 and 23577..43054 hold the bed and the next transport step.
+// Two adjacent 161 by 121 elevation fields, with 15 world units per cell.
+// The current bed begins at 24576 and the next transport step at 44057.
 // Wind and combat have separate random streams so a shot can't move a dune.
 priv fn sand_roll(mut s: [f32]) -> f32 {
     let n = (s[49].to_u32() * 25173u32 + 13849u32) % 65536u32
@@ -34,10 +34,13 @@ priv fn blowout(mut s: [f32], col: u64, row: u64, size: u64) {
                 let dx = (x.to_f32() - col.to_f32()) / radius
                 let d = dx * dx + dy * dy
                 if d >= 1.0 { continue }
-                let index = 4096u64 + y * 161 + x
+                let index = 24576u64 + y * 161 + x
                 if d < 0.46 {
                     if pass == 0 {
-                        let cut = (1.0f32 - d / 0.46f32) * (17.0f32 + s[index] * 0.6f32)
+                        // Scour only the loose surface of a mountain. Repeated
+                        // gusts can deepen a pit, but never excavate bedrock.
+                        let depth = std.f32.clamp(24.0f32 + s[index] * 0.67f32, 0.0f32, 33.0f32)
+                        let cut = (1.0f32 - d / 0.46f32) * depth
                         removed += cut
                         s[index] -= cut
                     }
@@ -51,26 +54,43 @@ priv fn blowout(mut s: [f32], col: u64, row: u64, size: u64) {
     }
 }
 
+// Long windward slopes end at a knife edge. The sand horns curve downwind
+// on either side of the crest, with striations from smaller crosswinds.
+priv fn mountain(u: f32, v: f32, height: f32) -> f32 {
+    if std.f32.abs(v) >= 1.0 || u < -1.2 || u > 1.3 { return 0.0 }
+    let curve = 0.54f32 * v * v + 0.052f32 * std.f32.sin(v * 7.0f32) + 0.017f32 * std.f32.sin(v * 16.0f32)
+    let x = u - curve
+    let slope = if x < 0.0 { 1.0f32 + x } else { 1.0f32 - 1.77f32 * x }
+    let crest = std.f32.max(0.0f32, slope)
+    let reach = 1.0f32 - std.f32.abs(v)
+    height * crest * crest * reach * (1.4f32 - 0.4f32 * reach)
+}
+
 priv fn init_sand(mut s: [f32]) {
     s[49] = if s[50] > 0.0 { s[50] } else { s[24] }
     // Intersect long, sinuous ridges with a secondary band of smaller dunes.
     let offset = sand_roll(mut s) * 6.0f32
     for y in 0..121u64 {
         let v = y.to_f32()
-        let bend = 6.5f32 * std.f32.sin(v * 0.13f32 + offset) + v * 0.43f32
+        let bend = 4.5f32 * std.f32.sin(v * 0.13f32 + offset) + v * 0.43f32
         for x in 0..161u64 {
             let u = x.to_f32()
             let wave = std.f32.sin((u + bend) * 0.177f32 + offset)
             let crest = std.f32.max(0.0f32, wave)
-            let dune = crest * crest * (7.0f32 + 4.0f32 * std.f32.sin(v * 0.16f32 - u * 0.07f32))
-            let ripple = 1.35f32 * std.f32.sin(u * 0.29f32 + v * 0.34f32 + wave)
-            s[4096 + y * 161 + x] = dune + ripple - 0.5f32
-            s[23577 + y * 161 + x] = 0.0
+            let dune = crest * crest * (18.0f32 + 13.0f32 * std.f32.sin(v * 0.16f32 - u * 0.07f32))
+            let ripple = 3.2f32 * std.f32.sin(u * 0.29f32 + v * 0.34f32 + wave)
+            let high = mountain((u - 81.0f32) / 25.0f32, (v - 70.0f32) / 36.0f32, 165.0f32)
+                + mountain((u - 38.0f32) / 30.0f32, (v - 55.0f32) / 44.0f32, 201.0f32)
+                + mountain((u - 123.0f32) / 31.0f32, (v - 82.0f32) / 37.0f32, 186.0f32)
+                + mountain((u - 112.0f32) / 26.0f32, (v - 24.0f32) / 24.0f32, 121.0f32)
+                + mountain((u - 63.0f32) / 31.0f32, (v - 107.0f32) / 13.0f32, 109.0f32)
+            s[24576 + y * 161 + x] = high + dune + ripple - 1.0f32
+            s[44057 + y * 161 + x] = 0.0
         }
     }
     s[51] = 1.0
-    blowout(mut s, 78, 43, 9)
-    blowout(mut s, 86, 79, 8)
+    blowout(mut s, 71, 43, 6)
+    blowout(mut s, 94, 78, 5)
     s[38] = 1.0
     // Keep the initial layout stable while varying gusts and erosion on rematches.
     s[49] = s[24]
@@ -86,25 +106,25 @@ priv fn shift_sand(mut s: [f32]) {
         let row = y * 161
         let north = if y == 0 { 19320u64 } else { row - 161 }
         let south = if y == 120 { 0u64 } else { row + 161 }
-        let speed = 0.04f32 + gust * (0.46f32 + 0.11f32 * std.f32.sin(y.to_f32() * 0.12f32 + s[26] * 0.022f32))
+        let speed = 0.006f32 + gust * (0.14f32 + 0.034f32 * std.f32.sin(y.to_f32() * 0.12f32 + s[26] * 0.022f32))
         for x in 0..161u64 {
-            let k = 4096u64 + row + x
+            let k = 24576u64 + row + x
             let prev = if x == 0 { k + 160 } else { k - 1 }
             let next = if x == 160 { k - 160 } else { k + 1 }
             let h = s[k]
             let upwind = if s[51] > 0.0 { prev } else { next }
             let drift = speed * (s[upwind] - h)
-            let slide = (s[prev] + s[next] + s[4096 + north + x] + s[4096 + south + x] - h * 4.0f32) * 0.04f32
+            let slide = (s[prev] + s[next] + s[24576 + north + x] + s[24576 + south + x] - h * 4.0f32) * 0.012f32
             s[k + 19481] = h + drift + slide
         }
     }
-    for k in 4096..23577u64 { s[k] = s[k + 19481] }
-    if gust > 0.0 && tick % 33 == 0 {
+    for k in 24576..44057u64 { s[k] = s[k + 19481] }
+    if gust > 0.0 && tick % 42 == 0 {
         // Scour both halves of the front without looking up any troop positions.
         for t in 0..2u64 {
-            let x = 2u64 + (sand_roll(mut s) * 33.0f32).to_u64()
-            let y = 38u64 + (sand_roll(mut s) * 45.0f32).to_u64()
-            let r = 8u64 + (sand_roll(mut s) * 5.0f32).to_u64()
+            let x = 2u64 + (sand_roll(mut s) * 40.0f32).to_u64()
+            let y = 34u64 + (sand_roll(mut s) * 53.0f32).to_u64()
+            let r = 5u64 + (sand_roll(mut s) * 4.0f32).to_u64()
             let cx = if t == 0 { 80u64 - x } else { 80u64 + x }
             blowout(mut s, cx, y, r)
         }
@@ -114,9 +134,9 @@ priv fn shift_sand(mut s: [f32]) {
 
 priv fn ground(s: [f32], x: f32, y: f32) -> f32 {
     if s[33] != 1.0 { return 0.0 }
-    let u = 80.0f32 + x / 5.0f32
-    let v = 60.0f32 + y / 5.0f32
-    let at = 4096u64 + v.to_u64() * 161 + u.to_u64()
+    let u = 80.0f32 + x / 15.0f32
+    let v = 60.0f32 + y / 15.0f32
+    let at = 24576u64 + v.to_u64() * 161 + u.to_u64()
     let a = u - u.to_u64().to_f32()
     let b = v - v.to_u64().to_f32()
     let top = s[at] + a * (s[at + 1] - s[at])
@@ -128,7 +148,7 @@ priv fn ground(s: [f32], x: f32, y: f32) -> f32 {
 priv fn shelter(s: [f32], x: f32, y: f32) -> f32 {
     let cover = 0.0f32
     for n in 0..12u64 {
-        let p = 3000u64 + 3 * n
+        let p = 24100u64 + 3 * n
         if s[p] == 0.0 { continue }
         let dy = y - s[p + 2]
         let dx = x - s[p + 1] - dy * 0.36f32

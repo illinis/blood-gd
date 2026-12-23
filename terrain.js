@@ -1,10 +1,11 @@
-// Blood supplies elevations in screen pixels on a 5-unit square ground grid.
-// The painter and the actors sample the same bilinear surface.
+// Bed and actors share Blood's 15-unit bilinear height field. Camera motion
+// translates the cached projected relief without moving the sand underneath it.
 const Terrain = (() => {
-  const base = 4096, cols = 161, rows = 121, step = 5;
+  const base = 24576, cols = 161, rows = 121, step = 15;
   const light = new Float32Array(cols * rows);
   const horizon = new Float32Array(cols * rows);
-  let surface;
+  const det = .27 * .27 + .963 * .963;
+  let surface, minH, maxH;
 
   function sample(field, i, u, v) {
     const a = field[i] + u * (field[i + 1] - field[i]);
@@ -13,25 +14,50 @@ const Terrain = (() => {
   }
 
   function height(state, x, y) {
-    const u = Math.min(cols - 1, Math.max(0, (x + 400) / step));
-    const v = Math.min(rows - 1, Math.max(0, (y + 300) / step));
+    const u = Math.min(cols - 1, Math.max(0, x / step + 80));
+    const v = Math.min(rows - 1, Math.max(0, y / step + 60));
     const i = Math.min(cols - 2, Math.floor(u)), j = Math.min(rows - 2, Math.floor(v));
     return sample(state, base + j * cols + i, u - i, v - j);
   }
 
-  // Trace sunlight from the upper left. Each row inherits the highest
-  // obstruction on the previous row, reduced by the slope of the sun ray.
-  // This casts shadows across low ground beyond each dune's lee face.
+  function ground(x, y, portrait) {
+    return portrait ? [(.27 * x - .963 * y / .66) / det, (.963 * x + .27 * y / .66) / det] : [x, y * 2];
+  }
+
+  // A cliff can cross one view ray multiple times. March in from the camera
+  // to find the nearest crossing, then refine that intersection for dragging.
+  function pick(state, sx, sy, portrait) {
+    const above = z => {
+      const [x, y] = ground(sx, sy + z, portrait);
+      return z > height(state, x, y);
+    };
+    let near = (maxH ?? 256) + 1;
+    while (near >= (minH ?? -48) && above(near - 3)) near -= 3;
+    let far = near - 3;
+    for (let i = 0; i < 8; i++) {
+      const mid = (near + far) * .5;
+      if (above(mid)) near = mid;
+      else far = mid;
+    }
+    return ground(sx, sy + (near + far) * .5, portrait);
+  }
+
+  // Follow low sunlight across successive ridgelines. A steep windward
+  // face gets a bright rim and casts a long shadow down the slip face.
   function shade(state, portrait) {
     const sx = portrait ? -.39 : 1;
     const length = Math.sqrt(1 + sx * sx);
-    const fall = .22 * step * length;
+    const fall = .26 * step * length;
+    minH = Infinity;
+    maxH = -Infinity;
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
         const p = y * cols + x, i = base + p, h = state[i];
+        minH = Math.min(minH, h);
+        maxH = Math.max(maxH, h);
         if (!y || !x || x === cols - 1 || y === rows - 1) {
           horizon[p] = h;
-          light[p] = 7;
+          light[p] = 9;
           continue;
         }
         const prev = p - cols;
@@ -40,94 +66,76 @@ const Terrain = (() => {
         const dx = (state[i + 1] - state[i - 1]) / (2 * step);
         const dy = (state[i + cols] - state[i - cols]) / (2 * step);
         const slope = (dx * sx + dy) / length;
-        const shadow = Math.min(1, (horizon[p] - h) * .85);
-        const relief = Math.min(1.25, h * (h < 0 ? .21 : .065));
-        light[p] = 7 + relief + Math.max(-3.6, Math.min(5, slope * 13)) - shadow * 3;
+        const shadow = Math.min(1, (horizon[p] - h) * .22);
+        const relief = Math.max(-3, Math.min(3.8, h * (h < 0 ? .16 : .027)));
+        const rim = Math.max(0, Math.min(2, (2*h - state[i-1] - state[i+1]) * .09));
+        light[p] = 9 + relief + rim + Math.max(-5, Math.min(6, slope * 16)) - shadow * 4.4;
       }
     }
   }
 
-  // Discrete pigment values keep the lighting legible at sprite resolution.
+  // Deep umber shadows, iron ore, then sunlit ochre. Prepack RGB once.
   const colors = [
-    0x281925, 0x361b23, 0x432021, 0x562622, 0x662e24, 0x793726,
-    0x874027, 0x93482a, 0x9f502b, 0xae5b2e, 0xbd6733, 0xd1773a,
-    0xdf8846, 0xee9a55, 0xffb66a,
-  ];
+    0x23191f, 0x2e1c21, 0x3b1e20, 0x4b2323, 0x572721, 0x642e22,
+    0x733622, 0x803d24, 0x8c4427, 0x994e2c, 0xa65730, 0xb56236,
+    0xc36d3a, 0xd07a43, 0xdd894d, 0xea995a, 0xf3a866, 0xfaba76,
+    0xffcd8c, 0xffdfa6, 0xffe7b8
+  ].map(c => ((c & 255) << 16) | (c & 65280) | (c >>> 16));
 
-  function noise(x, y) {
+  // World-anchored wind ripples. All wave numbers close on a 512-unit
+  // seam, so the pattern tiles even as the camera crosses a tile edge.
+  const texture = new Float32Array(512 * 512);
+  for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) {
     let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
     n = Math.imul(n ^ (n >>> 13), 1274126177);
-    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    const fleck = ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    const a = x * Math.PI / 256, b = y * Math.PI / 256;
+    const patch = Math.sin(a + 4*b) + .68*Math.cos(5*b - 2*a);
+    const bend = 1.4*Math.sin(4*a + 2*b) + .9*Math.sin(3*a - 8*b);
+    const ripple = Math.sin(21*a + 72*b + 1.7*bend + patch);
+    const ridge = Math.max(0, ripple) ** 3 * Math.max(0, .55 + patch);
+    const speck = fleck < .017 ? -2.6 : fleck > .994 ? 2.1 : 0;
+    texture[y * 512 + x] = .41*patch + ridge + .95*fleck + speck;
   }
 
-  function grain(x, y) {
-    const fleck = noise(x, y);
-    const streak = y + .31 * x + 2.7 * Math.sin(x * .078 + y * .019)
-      + 1.1 * Math.sin(x * .023 - y * .16);
-    const patch = Math.sin(x * .035 + y * .037) + Math.cos(y * .079 - x * .028);
-    const ripple = Math.sin(streak * 1.19 + patch) * Math.max(0, .45 + patch * .54);
-    const grit = noise(Math.floor(x / 3), Math.floor(streak / 1.8)) - .5;
-    const speck = fleck < .015 ? -1.8 : fleck > .992 ? 1.4 : 0;
-    return .48 + .22 * patch + ripple + .86 * grit + .54 * (fleck - .5) + speck;
-  }
-
-  // Cache the inverse camera projection, wind ripples and grain. Only the
-  // height and the illumination change when Blood advances the sand.
-  function prepare(width, height, cx, cy, portrait) {
+  function prepare(width, height, stride, portrait) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     const pixels = ctx.createImageData(width, height);
-    const n = width * height;
-    const grid = new Uint16Array(n), u = new Float32Array(n), v = new Float32Array(n);
-    const texture = new Float32Array(n), alpha = new Uint8Array(n);
-    const det = .27 * .27 + .963 * .963;
-    for (let row = 0; row < height; row++) {
-      for (let col = 0; col < width; col++) {
-        const px = col - cx, py = row - cy;
-        const x = portrait ? (.27 * px - .963 * py / .66) / det : px;
-        const y = portrait ? (.963 * px + .27 * py / .66) / det : py * 2;
-        // Fade gradually into the illustrated terrain at the four margins.
-        const margin = Math.min((399 - Math.abs(x)) / 134, (299 - Math.abs(y)) / 129,
-          Math.min(col, width - col) / (width * .16));
-        if (margin <= 0) continue;
-        const p = row * width + col, fade = Math.min(1, margin);
-        const gx = (x + 400) / step, gy = (y + 300) / step;
-        grid[p] = Math.floor(gy) * cols + Math.floor(gx);
-        u[p] = gx - Math.floor(gx);
-        v[p] = gy - Math.floor(gy);
-        texture[p] = grain(px, py);
-        alpha[p] = 244 * fade * fade * (3 - 2 * fade);
-      }
-    }
-    return {canvas, ctx, width, height, cx, cy, portrait, pixels, grid, u, v, texture, alpha};
+    const data = new Uint32Array(pixels.data.buffer);
+    return {canvas, ctx, width, height, stride, portrait, pixels, data, previous:new Int32Array(width)};
   }
 
   function paint(s, state) {
-    shade(state, s.portrait);
-    const {grid, u, v, texture, alpha, width, height} = s;
-    const rgba = s.pixels.data;
-    rgba.fill(0);
-    // Sweep the field from far to near. Painting the vertical span between
-    // samples closes steep slopes and lets a near ridge hide the one behind.
-    for (let x = 0; x < width; x++) {
-      let previous = -1;
-      for (let y = 0, p = x; y < height; y++, p += width) {
-        if (!alpha[p]) continue;
-        const h = sample(state, base + grid[p], u[p], v[p]);
-        const screen = Math.round(y - h);
-        const tone = sample(light, grid[p], u[p], v[p]) + texture[p];
-        const rgb = colors[Math.max(0, Math.min(colors.length - 1, Math.floor(tone)))];
-        const from = previous < 0 ? screen : Math.min(screen, previous + 1);
-        for (let row = Math.max(0, from); row <= screen && row < height; row++) {
-          const dst = 4 * (row * width + x);
-          rgba[dst] = rgb >> 16;
-          rgba[dst + 1] = (rgb >> 8) & 255;
-          rgba[dst + 2] = rgb & 255;
-          rgba[dst + 3] = alpha[p];
-        }
-        previous = screen;
+    const {width, height, portrait, stride, previous, data, left, top} = s;
+    data.fill(0);
+    previous.fill(-1);
+    const ux = portrait ? .27 / det : 1, uy = portrait ? .963 / det : 0;
+    const vx = portrait ? -.963 / .66 / det : 0, vy = portrait ? .27 / .66 / det : 2;
+    // Traverse from far to near and fill vertical spans between samples.
+    // Extend the sweep beyond the viewport so high ridges never pop in
+    // at the lower edge of the camera when it follows a soldier.
+    const last = height + Math.ceil(maxH / stride);
+    for (let y = Math.floor(minH / stride); y < last; y++) {
+      const py = top + y * stride;
+      let wx = left * ux + py * vx, wy = left * uy + py * vy;
+      for (let x = 0; x < width; x++, wx += stride * ux, wy += stride * uy) {
+        const edge = Math.min((1199 - Math.abs(wx)) / 245, (899 - Math.abs(wy)) / 325);
+        if (edge <= 0) continue;
+        const gx = wx / step + 80, gy = wy / step + 60;
+        const i = (gy | 0) * cols + (gx | 0);
+        const u = gx - (gx | 0), v = gy - (gy | 0);
+        const h = sample(state, base + i, u, v);
+        const screen = Math.round(y - h / stride);
+        const from = Math.max(0, previous[x] < 0 ? screen : Math.min(screen, previous[x] + 1));
+        previous[x] = screen;
+        if (screen < 0 || from >= height) continue;
+        const tone = sample(light, i, u, v) + texture[(py & 511)*512 + ((left+x*stride) & 511)];
+        const alpha = edge >= 1 ? 255 : 255 * edge * edge * (3 - 2 * edge);
+        const ink = (alpha << 24) | colors[Math.max(0, Math.min(colors.length - 1, tone | 0))];
+        for (let row = from; row <= screen && row < height; row++) data[row * width + x] = ink;
       }
     }
     s.ctx.putImageData(s.pixels, 0, 0);
@@ -138,15 +146,26 @@ const Terrain = (() => {
 
   function draw(ctx, state, cx, cy, portrait) {
     const {width, height} = ctx.canvas;
-    if (!surface || surface.width !== width || surface.height !== height ||
-        surface.cx !== cx || surface.cy !== cy || surface.portrait !== portrait) {
-      surface = prepare(width, height, cx, cy, portrait);
+    // A small overscan border lets the camera pan independently of the
+    // 10 Hz simulation. Distant views render fewer samples per world unit.
+    const stride = Math.max(1, Math.ceil(Math.sqrt(width * height / 255000)));
+    const w = Math.ceil(width / stride / 80) * 80 + 80;
+    const h = Math.ceil(height / stride / 64) * 64 + 64;
+    if (!surface || surface.width !== w || surface.height !== h ||
+        surface.stride !== stride || surface.portrait !== portrait) {
+      surface = prepare(w, h, stride, portrait);
     }
-    // Deployment starts a new field at version 1 in the same shared buffer.
-    if (surface.version !== state[38] || surface.seed !== state[24] || surface.state !== state) {
-      paint(surface, state);
+    const s = surface;
+    const moved = !(s.left <= -cx && s.top <= -cy &&
+      s.left + w * stride >= width - cx && s.top + h * stride >= height - cy);
+    const changed = s.version !== state[38] || s.seed !== state[24] || s.state !== state;
+    if (changed) shade(state, portrait);
+    if (moved) {
+      s.left = Math.round(((width - w * stride) * .5 - cx) / stride) * stride;
+      s.top = Math.round(((height - h * stride) * .5 - cy) / stride) * stride;
     }
-    ctx.drawImage(surface.canvas, 0, 0);
+    if (moved || changed) paint(s, state);
+    ctx.drawImage(s.canvas, Math.round(cx + s.left), Math.round(cy + s.top), w * stride, h * stride);
   }
-  return {height, draw};
+  return {height, pick, draw};
 })();
