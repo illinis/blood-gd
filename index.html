@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#201e1b">
+  <title>BloodField — Battle Simulator</title>
+  <link rel="stylesheet" href="game.css">
+  <script defer src="battle.js"></script>
+  <script defer src="extra-units.js"></script>
+  <script defer src="units.js"></script>
+  <script defer src="art.js"></script>
+  <script defer src="weather.js"></script>
+  <script defer src="game.js"></script>
+  <script defer src="deployment.js"></script>
+</head>
+<body>
+<main id="game" class="desert">
+  <canvas id="field" aria-label="Battlefield. Drag troops to reposition them or drag a flag to move the whole army."></canvas>
+  <canvas id="weather" aria-hidden="true"></canvas>
+  <header>
+    <h1><canvas data-art="crest" width="32" height="32"></canvas><span>Blood</span>Field</h1>
+    <div class="head-center">
+      <div id="score" class="steel" aria-label="Surviving troops and battle time">
+        <div class="side blue">
+          <canvas data-art="shield" width="18" height="21"></canvas>
+          <span id="blue-alive" aria-label="Blue troops">24</span>
+          <div class="bar"><div></div></div>
+        </div>
+        <time id="timer">00:00</time>
+        <div class="side red">
+          <canvas data-art="shield" width="18" height="21"></canvas>
+          <span id="red-alive" aria-label="Red troops">24</span>
+          <div class="bar"><div></div></div>
+        </div>
+      </div>
+      <div class="map-tools">
+        <button id="map" aria-label="Choose battlefield" aria-haspopup="dialog">
+          <canvas data-art="map" width="18" height="18"></canvas><span>Dustfall Desert</span><i class="arrow"></i>
+        </button>
+        <button id="wind" title="Toggle sandstorm" aria-label="Sandstorm" aria-pressed="true"><canvas data-art="wind" width="18" height="18"></canvas></button>
+      </div>
+    </div>
+    <nav aria-label="Game settings">
+      <button id="audio" aria-label="Sound" title="Sound (M)" aria-pressed="false"><canvas width="18" height="18"></canvas></button>
+      <button id="help" aria-label="How to play" title="How to play (?)">?</button>
+      <button id="fullscreen" aria-label="Enter fullscreen" title="Fullscreen (F)"><canvas width="18" height="18"></canvas></button>
+    </nav>
+  </header>
+
+  <section id="dock" aria-label="Battle controls">
+    <section class="army blue steel" aria-label="Blue Army"></section>
+    <div class="controls">
+      <div id="hint" role="status"><canvas data-art="move" width="18" height="18"></canvas><span>Drag troops or flags</span></div>
+      <button id="start" title="Start battle (Space)"><canvas width="24" height="24"></canvas><span>Start Battle</span></button>
+      <div class="playback">
+        <div class="speeds steel" role="group" aria-label="Simulation speed">
+          <button data-speed="1" aria-pressed="true">1x</button>
+          <button data-speed="2" aria-pressed="false">2x</button>
+          <button data-speed="4" aria-pressed="false">4x</button>
+        </div>
+        <button id="reset" title="Reset (R)" aria-label="Reset"><canvas data-art="reset" width="18" height="18"></canvas></button>
+      </div>
+    </div>
+    <section class="army red steel" aria-label="Red Army"></section>
+  </section>
+  <section id="editor" class="steel" hidden aria-label="Edit army"></section>
+  <div id="outcome" class="steel" role="status" hidden>
+    <canvas width="18" height="21"></canvas>
+    <div><h2></h2><p></p></div>
+  </div>
+  <dialog class="steel" id="maps" aria-labelledby="map-title">
+    <form method="dialog"><button aria-label="Close">×</button></form>
+    <h2 id="map-title">Choose battlefield</h2>
+    <div class="map-list">
+      <button data-map="desert" aria-pressed="true"><img src="assets/desert.png" alt="">Dustfall Desert</button>
+      <button data-map="meadow" aria-pressed="false"><img src="assets/meadow.png" alt="">Test Ground</button>
+    </div>
+  </dialog>
+  <dialog class="steel" id="guide" aria-labelledby="guide-title">
+    <form method="dialog"><button aria-label="Close">×</button></form>
+    <h2 id="guide-title">Field manual</h2>
+    <p><b>Build your armies.</b> Open any troop card to adjust its two unit types. Each army holds up to 60 troops, with 20 of any one type.</p>
+    <p><b>Choose a formation.</b> Open Ranks on either side. Applying a formation replaces that army’s custom positions.</p>
+    <p><b>Deploy.</b> Drag a soldier, Shift-drag its group or drag a flag to move an army. You can also select a unit or use the move icon on its card, then tap a destination on your half. Escape cancels selection.</p>
+    <p><b>Fight.</b> Start the battle and watch both sides fight automatically. Reset restores your deployment. Reset in setup returns to default armies.</p>
+    <p>Choose terrain above the field. The wind button toggles the desert sandstorm. Weather and scenery are visual only.</p>
+    <div class="shortcuts"><span><kbd>Space</kbd> Start / Pause</span><span><kbd>R</kbd> Reset</span><span><kbd>M</kbd> Sound</span></div>
+  </dialog>
+  <p id="error" role="alert" hidden></p>
+</main>
+</body>
+</html>

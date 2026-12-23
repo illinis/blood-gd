@@ -1,0 +1,12 @@
+# Dustfall Desert artwork
+
+[desert.png](desert.png) was created with the built-in image generation tool using the following prompt.
+
+```text
+Use case: stylized-concept
+Asset type: an edge-to-edge, playable landscape background for a dark gritty isometric pixel art war game. Landscape wide 16:9. No typography or interfaces.
+A haunting North African desert front during the world war era. High 2:1 dimetric, orthographic isometric tactics-game view looking down at the ground, no sky or horizon. Highly polished detailed 16-bit pixel art. Pixel-perfect clusters with crisp square pixels, hard staircase edges like hand-made 720x405 art. Heavy dark shapes around an open empty center, rich 3D shading, atmospheric and cinematic, desaturated dusty amber light through the haze. Strong sense of abandonment and danger, massed sandbags and rusted steel.
+The center 80 percent of the width and 62 percent of height MUST BE COMPLETELY OPEN yellow ochre sandy desert terrain to play on. Firm dry windswept ground with slight uneven patches of light and dark sienna and faint broken vehicle tread marks crossing diagonally, small gravel, bits of rock, shallow scuffs, subtle wind ripples and a few tufts of dead grass. Clear open ground, no big features in middle.
+On the very OUTER PERIMETER only, especially along the very top 18% and framing the bottom corners: fortified zig-zag trenches edged in stacks of weathered tan/brown sandbags, wooden duckboards, a few coils of barbed wire hanging between stakes, X-shaped rusty steel tank traps in sand, shell-torn wooden telephone poles with broken wires, discarded wooden crates, a destroyed half-buried truck wreck near the far left edge, a ruined concrete bunker at the top right edge. Soot dark shadows in trench depths. Cinematic little smoldering orange embers and drifting sooty smoke near the top edges. Cut these edge objects off at the borders. Keep most of the map open, military props only framing outer edges. Strong contrast of dark burnt umber, blackened iron and flecks of luminous rusty copper on golden dusty ochre sand. Beautifully composed and dense fine pixel detail along the edges.
+NO PEOPLE, no characters, no troops, no tanks on the field, no aircraft, no explosives, no bombs, no lettering, no flags, no logos, no UI, no grid, no border, no watermark. No smooth or soft painterly art, no photorealism. Authentic crisp chunky pixels.
+```

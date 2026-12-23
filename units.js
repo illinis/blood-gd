@@ -1,0 +1,333 @@
+// Models use x forward, y across the shoulders, z up. Rasterize each pose
+// once at game resolution. The depth buffer also lets weapons pass behind
+// the rider and reappear in front as the arm swings.
+const Troops = (() => {
+  const size = 64, origin = 28, ground = 50;
+  // Lit, front-facing and shaded faces. Keep cloth conspicuous at game scale.
+  const palette = {
+    iron: ['e6ebe6','bfcada','75849a'], steel: ['adb9c2','7c8995','545c6b'],
+    bright: ['fffcdf','e9eff1','c5d4d9'], mail: ['6d7879','46525d','2f3743'],
+    black: ['322e32','212029','14141a'], leather: ['966341','6b412b','4b2b23'],
+    oak: ['dda45a','a96933','784128'], gold: ['ffeba0','ffc34a','bc7928'],
+    skin: ['f8d19c','efb97b','bf7948'], mane: ['573429','37232a','211b1e'],
+    coat: ['b56939','914629','693025'], muzzle: ['e9ce9f','c19b71','98704b'],
+    blue: ['77c9ff','348af5','225bc6'], navy: ['244cc1','193b8c','122b63'],
+    red: ['ff7960','ee3431','c61e32'], wine: ['cb2837','9e1729','681629'],
+    slate: ['837f84','655f63','484349'], fur: ['9b9daf','696779','4e4c5f'],
+    olive: ['838167','62634f','494a38'], brass: ['e5c777','be9056','9c6836'],
+    aether: ['efffff','7df5ff','29d4ed'], ember: ['ffffb2','ffb42f','ff5a22']
+  };
+  const poses = new Map();
+
+  function render(team, kind, gait, attack, view) {
+    const image = document.createElement('canvas');
+    image.width = image.height = size;
+    const ctx = image.getContext('2d');
+    const pixels = ctx.createImageData(size, size);
+    const colors = new Uint32Array(pixels.data.buffer);
+    const depths = new Float32Array(size * size).fill(-Infinity);
+    const yaw = view === 0 ? 0.63 : view > 0 ? 1.22 : -0.52;
+    const c = Math.cos(yaw), s = Math.sin(yaw), tilt = 0.46, up = Math.sqrt(1 - tilt * tilt);
+    const project = (x, y, z) => [
+      origin + c*x + s*y, ground + tilt*(s*x - c*y) - up*z,
+      up*(s*x - c*y) + tilt*z
+    ];
+
+    // A projected rectangle is a parallelogram. Its local coordinates also
+    // interpolate the depth at each pixel center.
+    function face(a, b, d, hex) {
+      const ux=b[0]-a[0], uy=b[1]-a[1], vx=d[0]-a[0], vy=d[1]-a[1];
+      const det = ux*vy - vx*uy;
+      if (Math.abs(det) < 0.001) return;
+      const left=Math.max(0,Math.floor(a[0]+Math.min(ux,0)+Math.min(vx,0)));
+      const right=Math.min(size,Math.ceil(a[0]+Math.max(ux,0)+Math.max(vx,0)));
+      const top=Math.max(0,Math.floor(a[1]+Math.min(uy,0)+Math.min(vy,0)));
+      const bottom=Math.min(size,Math.ceil(a[1]+Math.max(uy,0)+Math.max(vy,0)));
+      const rgb = parseInt(hex,16);
+      const ink = 0xff000000 | (rgb & 255)<<16 | (rgb & 65280) | rgb>>16;
+      for (let y=top; y<bottom; y++) for (let x=left; x<right; x++) {
+        const dx=x+0.5-a[0], dy=y+0.5-a[1];
+        const u=(dx*vy-dy*vx)/det, v=(dy*ux-dx*uy)/det;
+        if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+        const z = a[2]+(b[2]-a[2])*u+(d[2]-a[2])*v;
+        const p=y*size+x;
+        if (z >= depths[p]) { depths[p]=z; colors[p]=ink; }
+      }
+    }
+
+    const cloth = team ? 'red' : 'blue', trim = team ? 'wine' : 'navy';
+    const dragoon = kind === 5, mounted = kind === 2 || dragoon;
+    const gunner = kind === 3 || dragoon, archer = kind === 1, crossbow = kind === 4;
+    const bob = gait === 2 || gait === 4 ? 1 : 0;
+    const stride = gait === 1 ? 1.5 : gait === 3 ? -1.5 : 0;
+    let ox = 0, oz = 0, scale = 1;
+
+    // Width, breadth and height are measured from the lower corner.
+    function box(x, y, z, w, b, h, paint) {
+      const x0=ox+x*scale, x1=x0+w*scale, near=y*scale, far=near+b*scale;
+      const floor=oz+z*scale, top=floor+h*scale;
+      const front=s>0?x1:x0;
+      const [light,mid,shade] = palette[paint];
+      const a=project(x0,near,top), u=project(x1,near,top), v=project(x0,far,top);
+      face(a,u,v,light);
+      face(a,u,project(x0,near,floor),shade);
+      face(project(front,near,top),project(front,far,top),project(front,near,floor),mid);
+    }
+
+    function horse() {
+      const hide = dragoon ? 'fur' : 'coat';
+      for (const x of [-6,4]) for (const y of [-4,1]) {
+        const step = x + stride * (y < 0 ? 1 : -1) * (x < 0 ? -1 : 1);
+        box(step,y,0,3,3,2,'black');
+        box(step,y,2,2.5,2.5,5+bob,hide);
+      }
+      oz = bob;
+      box(-11,-1.5,5,3,3,5,'mane');
+      box(-13,-1.5,3+stride*.5,3,3,4,'mane');
+      box(-8,-4,5,16,8,7,hide);
+      // Saddle blanket, followed by the neck, eyes and bridle.
+      box(-7,-4.5,6,12,9,6,trim);
+      box(-7,-4.7,7,12,9.4,4,cloth);
+      box(-7,-4.8,6.6,12,9.6,.8,'brass');
+      box(-6,-3.5,11,10,7,2,'leather');
+      box(4,-3.5,8,5,7,7,hide);
+      box(4,-2,12,3,4,5,'mane');
+      box(6,-3,12,7,6,6,hide);
+      box(11,-2.5,11,4,5,3,dragoon?'mail':'muzzle');
+      box(14.8,-2,12,0.5,1,1,'black');
+      box(7,-2.6,17,2,1.5,3,hide);
+      box(7,1,17,2,1.5,3,hide);
+      box(9.8,-3.2,15,2,6.4,2,'black');
+      box(10.6,-3.4,15.8,1,6.8,1,'bright');
+      box(12,-1,13,1.2,2,5,'iron');
+      box(8,-3.3,12,1.3,6.6,6,'leather');
+      box(8,-3.7,13,1.7,1,1.5,'brass');
+      box(12,-2.8,11,1.1,5.6,3,'mane');
+      ox=-1; oz+=7; scale=0.92;
+    }
+
+    function uniform() {
+      if (mounted) horse();
+      for (let leg=0; leg<2; leg++) {
+        const x=mounted ? 0 : (leg ? stride : -stride);
+        const y=mounted ? (leg ? 3.5 : -6.5) : (leg ? 0.5 : -3.5);
+        box(x-1.6,y,0,4,3,2.6,'black');
+        box(x-1.6,y,1.5,3,3,3.6+bob,mounted?'leather':'olive');
+      }
+      if (!mounted) oz+=bob;
+      if (attack) ox+=gunner?-0.7:1.3;
+      box(-3,-3.6,4,6,7.2,6,trim);
+      box(-3,-3.8,5,6.2,7.6,5,cloth);
+      box(-3,-4,6,6.5,8,1.4,'leather');
+      box(3,-1,6,1,2,1.5,'brass');
+      box(-4,-3.5,4,1.4,7,7,cloth);
+      box(0,-4.5,7,3,9,3,trim);
+      box(-1,-5,9,4,10,2,cloth);
+    }
+
+    function faceMask() {
+      box(-3.5,-4,10,7.5,8,7.6,'black');
+      // Recessed eyes in the shadow of the brim.
+      box(3.7,-3.5,11,1.1,7,5,gunner?'black':'skin');
+      for (const y of [-2.6,.8]) {
+        box(4.2,y,13.2,1.1,1.8,2,gunner?'gold':'black');
+      }
+      box(2.5,-4,10,2.7,8,2.8,gunner?'mail':trim);
+      if (gunner) box(4.9,-1.5,10,2,3,2.8,'black');
+    }
+
+    function helmet() {
+      faceMask();
+      // Rolled steel rim, a dark lower lip and a shallow domed crown.
+      const steel = gunner ? 'olive' : 'steel';
+      oz+=1.5;
+      box(-5.6,-5.7,14.7,11.6,11.4,1,'black');
+      box(-6,-5,15.4,12.6,10,1,steel);
+      box(-5,-6,15.4,10,12,1,steel);
+      box(-4.6,-4.7,16,9.5,9.4,2.7,gunner?'olive':'mail');
+      box(-3.7,-3.8,18,7.6,7.6,2,steel);
+      box(-2.5,-2.5,19.6,5,5,1,steel);
+      box(-5,-1.4,18.2,10,2.8,1,trim);
+      box(-4,-1.4,19.5,8,2.8,1.2,cloth);
+      box(4.8,-1.4,16,1,2.8,2.8,cloth);
+      if (mounted && !dragoon) {
+        // A horsehair crest and pennon mark a lancer at a glance.
+        box(-5,-1.7,20,7,3.4,3,cloth);
+        box(-7,-1.5,18,3,3,4,trim);
+        box(-8.5,-1.3,17,2.2,2.6,3,cloth);
+      }
+      oz-=1.5;
+    }
+
+    function hood() {
+      box(-5,-5,10,9,10,8,trim);
+      box(-4.5,-4.5,12,9,9,7,cloth);
+      box(-4,-3.6,18,7,7.2,2,cloth);
+      box(-5,-2,17,3,4,2,trim);
+      box(3.5,-4,11,1,8,6,'black');
+      faceMask();
+      if (crossbow) {
+        // Armoured leather coif, steel brow plate, horizontal visor slit.
+        box(-5,-5.2,14,10,10.4,3,'leather');
+        box(-3,-4.4,17,6,8.8,3,'leather');
+        box(4,-4.5,12,1.5,9,4,'black');
+        box(4.4,-5,14.5,1.8,10,2,'steel');
+        box(4.6,-4,10,1,8,3,'mail');
+        box(-1,-5.5,14,1.5,1,2,'brass');
+      }
+    }
+
+    function bow() {
+      // Quiver with three fletched shafts, and the bow in the near hand.
+      box(-6.8,-3,6,3,4.5,8,'leather');
+      for (let n=0;n<3;n++) {
+        box(-7,-3+n*1.5,12,1,1,5+n%2,'oak');
+        box(-7.5,-3+n*1.5,16+n%2,1.5,1,2,'bright');
+      }
+      box(1,-5,7,4,2,2,'leather');
+      box(4,-4.5,8,7,2.5,2,'skin');
+      for (let h=-7;h<=7;h++) {
+        const curve=Math.round(h*h/11);
+        box(12-curve,-4,10+h,1.6,1.3,1.5,'oak');
+        box(attack ? 8 : 3+Math.abs(h)*.7,-3.3,10+h,.8,.8,1.1,'iron');
+      }
+      if (!attack) {
+        box(1,-4.2,10,14,.8,1,'leather');
+        box(14,-4.4,9.5,2,1,1.8,'iron');
+      }
+    }
+
+    function arbalest() {
+      box(1,-5,7,4,2.5,2.3,'leather');
+      box(4,-4,8,5,2,2,'muzzle');
+      box(3,-4,9,11,3,2,'oak');
+      box(5,-4.1,9,2,3.2,2.2,'brass');
+      for(let n=-8;n<=8;n++) {
+        box(12-n*n*.06,-3+n,10.5,2,1.6,2,'steel');
+        box(attack ? 8 : 4+Math.abs(n)*.5,-2.5+n,11.5,.8,1.5,.8,'bright');
+      }
+      if (!attack) {
+        box(3,-3,11,12,1,1,'brass');
+        box(14,-3.5,10.8,3,2,1.5,'iron');
+      }
+    }
+
+    function rifle() {
+      // Canvas haversack with a rolled blanket and brass clasp.
+      box(-6.5,-4,5,3.5,8,7,trim);
+      box(-7,-4.2,10,3,8.4,2,cloth);
+      box(-7,-4.6,12,3,9.2,2.6,'muzzle');
+      box(-7.1,-1,7,1,2,3,'brass');
+      box(-2,-5.7,6,5,3,5,cloth);
+      box(3,-5,8,5,2,2,'muzzle');
+      // Lower from a diagonal carry to the aim line. The longer barrel,
+      // front sight and bayonet stay clear of the horse's head.
+      const offset = dragoon?3:0;
+      const z=attack?11:8;
+      const rise=attack ? 0 : (dragoon ? .82 : .87);
+      for(let n=0;n<19+offset;n++) {
+        const wooden=n<12, height=n<5?3:wooden?2:1.4;
+        box(n,-4.5,z+n*rise,1.7,wooden?2:1.5,height,
+          n===5 || n===11 ? 'brass' : wooden?'leather':'mail');
+        if(n>6) box(n,-4.4,z+n*rise+height,1.5,1.2,.7,'steel');
+      }
+      box(17+offset,-4.5,z+(17+offset)*rise,1.2,2,3,'black');
+      if (attack) {
+        box(20+offset,-5,11,5,3,1.7,'ember');
+        box(21+offset,-4,10,2,1,4,'bright');
+      }
+    }
+
+    function guard() {
+      box(0,3,7,6,3,3,'steel');
+      box(4,2,7,3,3,3,'leather');
+      if (mounted) {
+        for (let n=0;n<22;n++) {
+          const h=attack ? 0 : n*.97;
+          box(4+n,2,8+h,2,1.5,1.5,n>=18?'iron':'oak');
+        }
+        if (!attack) {
+          box(13,2,23,7,1,3.5,cloth);
+          box(11,2,23,3,1,1.8,trim);
+        }
+      } else {
+        for (let n=0;n<12;n++) {
+          const x=6+(attack?n:n*.58), z=9+(attack?0:n);
+          box(x,2,z,2,2,1.8,'iron');
+          box(x+1,1.9,z,1,1,1.4,'bright');
+        }
+        if (attack) box(7,2,7,1.5,2,6,'brass');
+        else box(4.6,1.7,10,5.5,2,1.5,'brass');
+      }
+      // Trench shield with a steel rim and the unit's chevron.
+      ox-=.8;
+      box(-1,-5,7,4,2,3,'steel');
+      box(-3,-6,4,10,1.6,9,'steel');
+      box(-2,-6,3,8,1.6,3,'mail');
+      box(-2,-6.3,5.5,8,.8,6.6,cloth);
+      box(-1,-6.3,4.5,6,.8,2,trim);
+      for(let n=-3;n<=3;n++) box(2+n,-6.6,9-Math.abs(n)*.61,1,.8,1.5,'gold');
+      ox+=.8;
+    }
+
+    if (kind>=6) {
+      drawSpecial({kind,box,gait,attack,view,cloth,trim,bob,stride});
+    } else {
+      uniform();
+      if (archer || crossbow) hood();
+      else helmet();
+      if (archer) bow();
+      else if (crossbow) arbalest();
+      else if (gunner) rifle();
+      else guard();
+    }
+
+    // Ink only the silhouette, leaving internal edges lit by the three faces.
+    for (let p=1;p<colors.length-1;p++) {
+      if (!colors[p] && (depths[p-1]>-Infinity || depths[p+1]>-Infinity ||
+          depths[p-size]>-Infinity || depths[p+size]>-Infinity)) colors[p]=0xff281a1d;
+    }
+    ctx.putImageData(pixels,0,0);
+    return image;
+  }
+
+  function pose(team, kind, gait=0, attack=false, view=0) {
+    const key=[team,kind,gait,attack,view].join();
+    if (!poses.has(key)) poses.set(key,render(team,kind,gait,attack,view));
+    return poses.get(key);
+  }
+
+  // Frame each silhouette once. Tiny infantry and large vehicles both
+  // occupy the portrait square without clipping their weapons or headgear.
+  const frames = new WeakMap();
+  function frame(image) {
+    if (frames.has(image)) return frames.get(image);
+    const pixels=image.getContext('2d').getImageData(0,0,size,size).data;
+    let left=size,right=0,top=size,bottom=0;
+    for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
+      if (!pixels[(y*size+x)*4+3]) continue;
+      left=Math.min(left,x); right=Math.max(right,x);
+      top=Math.min(top,y); bottom=Math.max(bottom,y);
+    }
+    const w=right-left+1,h=bottom-top+1;
+    const crop={left,top,w,h};
+    frames.set(image,crop);
+    return crop;
+  }
+
+  function portrait(canvas, team, kind) {
+    const ctx=canvas.getContext('2d');
+    const image=pose(team,kind);
+    const {left,top,w,h}=frame(image);
+    const zoom=.9*Math.min(canvas.width/w,canvas.height/h);
+    ctx.save();
+    ctx.resetTransform();
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.imageSmoothingEnabled=false;
+    if (team) { ctx.translate(canvas.width,0); ctx.scale(-1,1); }
+    ctx.drawImage(image,left,top,w,h,Math.round((canvas.width-w*zoom)/2),
+      Math.round((canvas.height-h*zoom)/2),Math.round(w*zoom),Math.round(h*zoom));
+    ctx.restore();
+  }
+  return {pose, portrait, origin, ground};
+})();

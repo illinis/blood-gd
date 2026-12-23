@@ -1,0 +1,5 @@
+Package {
+    name: "skirmish",
+    src: "src",
+    ffi: Ffi { symbols: ["battle"] },
+}

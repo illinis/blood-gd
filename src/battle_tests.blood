@@ -1,0 +1,72 @@
+namespace skirmish
+
+test "mirrored forces advance together before contact" {
+    let s = [0.0f32; 1480]
+    s[0] = 12.0
+    s[12] = 12.0
+    s[24] = 7.0
+    assert battle(mut s, 0) == 0i32
+    let initial = s[slot(0)]
+    for _ in 0..20u64 {
+        assert battle(mut s, 1) == 0i32
+        for j in 0..12u64 {
+            let blue = slot(j)
+            let red = slot(j + 12)
+            assert s[blue] == -s[red]
+            assert s[blue + 1] == s[red + 1]
+        }
+    }
+    assert s[slot(0)] > initial
+}
+
+test "simultaneous lethal strikes are a draw" {
+    let s = [0.0f32; 1480]
+    s[0] = 1.0
+    s[12] = 1.0
+    assert battle(mut s, 0) == 0i32
+    s[slot(0)] = -12.0
+    s[slot(1)] = 12.0
+    for j in 0..2u64 {
+        s[slot(j) + 1] = 0.0
+        s[slot(j) + 2] = 1.0
+        s[slot(j) + 6] = 0.0
+    }
+    assert battle(mut s, 1) == 3i32
+    assert s[27] == 0.0 && s[28] == 0.0
+}
+
+test "arrows travel ten ticks before impact" {
+    let s = [0.0f32; 1480]
+    s[1] = 1.0
+    s[12] = 1.0
+    assert battle(mut s, 0) == 0i32
+    let archer = slot(0)
+    let target = slot(1)
+    s[archer] = -60.0
+    s[archer + 1] = 0.0
+    s[target] = 60.0
+    s[target + 1] = 0.0
+    s[archer + 6] = 0.0
+    for _ in 0..10u64 {
+        assert battle(mut s, 1) == 0i32
+        assert s[target + 2] == s[target + 3]
+    }
+    assert battle(mut s, 1) == 0i32
+    assert s[target + 2] < s[target + 3]
+}
+
+test "reject invalid rosters before writing unit data" {
+    let s = [0.0f32; 1480]
+    s[0] = 21.0
+    assert battle(mut s, 0) == -1i32
+    s[0] = 1.5
+    assert battle(mut s, 0) == -1i32
+    s[0] = 1.0
+    s[15] = 20.0
+    s[17] = 20.0
+    s[20] = 20.0
+    s[23] = 1.0
+    assert battle(mut s, 0) == -1i32
+    assert s[25] == 0.0
+    assert s[slot(0) + 2] == 0.0
+}
