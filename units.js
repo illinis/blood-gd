@@ -13,8 +13,8 @@ const Troops = (() => {
     black: ['343134','222226','15151a'], leather: hide, oak: sand, gold: sand,
     skin: ['e3c199','c4966c','976849'], mane: ['473b33','30272a','211b1e'],
     coat: hide, muzzle: sand, brass: sand,
-    blue: ['8eb9d9','4b83b3','325c8e'], navy: ['39648b','264467','182c48'],
-    red: ['ee9072','c4513d','922f2a'], wine: ['983c32','712b27','481e1d'],
+    blue: ['96b5c4','527998','335675'], navy: ['405e75','2c4155','1c2d3f'],
+    red: ['d58d74','ac513e','83372b'], wine: ['884035','62312a','442420'],
     slate: steel, fur: steel, olive: ['89856a','625e4d','474437'],
     sage: ['9ec6b4','578275','325650'], gilt:['f3d791','be9550','8e6335'],
     aether: ['daf7eb','a1dcdb','4c8d9e'], ember: ['fff5b9','ffb334','ef6020']

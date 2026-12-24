@@ -44,6 +44,33 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   }
   assert.deepEqual(await page.evaluate(()=>[state[minesAt+2],state[minesAt+6]]),[1,2]);
   await key('Escape');
+  // The snowfield has prepared trenches. Each map retains its own edits.
+  const chooseMap = async map => {
+    await click('#map');
+    await click('[data-map="'+map+'"]');
+  };
+  await chooseMap('winter');
+  assert.equal(await page.locator('#climate').textContent(),'Snowfall');
+  assert.equal(await page.locator('#wind').isVisible(),false);
+  const trenches = () => page.evaluate(() =>
+    Array.from({length:12},(_,i)=>state[worksAt+3*i]).filter(type=>type===1).length);
+  assert.equal(await trenches(),10);
+  assert.deepEqual(await page.evaluate(()=>[state[33],state[35],state[minesAt+2]]),[0,0,0]);
+  await click('#works');
+  await click('#clear-works');
+  await click('#close-works');
+  await chooseMap('meadow');
+  assert.equal(await page.locator('#weather').isVisible(),false);
+  await chooseMap('winter');
+  assert.equal(await trenches(),0);
+  await click('#reset');
+  assert.equal(await trenches(),10);
+  await click('#start');
+  await page.waitForFunction(()=>state[26]>8);
+  await click('#reset');
+  await chooseMap('desert');
+  assert.equal(await trenches(),0);
+  assert.deepEqual(await page.evaluate(()=>[state[minesAt+2],state[minesAt+6]]),[1,2]);
   await click('#works');
   await click('#undo');
   assert.equal(await page.evaluate(()=>state[minesAt+6]),0);

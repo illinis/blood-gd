@@ -63,8 +63,9 @@ const Camera=(()=>{
     if(left===Infinity) return;
     x=(left+right)/2;
     y=(high+low)/2-13;
-    setScale(Math.min(innerWidth/Math.max(410,right-left+125),
-      (bottom-top)/Math.max(220,low-high+100)));
+    // Leave some terrain beyond each flank in the opening shot.
+    setScale(Math.min(innerWidth/Math.max(410,right-left+(portrait?125:245)),
+      (bottom-top)/Math.max(220,low-high+(portrait?100:138))));
   }
 
   function resize() {

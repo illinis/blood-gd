@@ -34,6 +34,7 @@ const orders=['No command','Advance','Flank','Rally'];
 const slot = j => header+j*stride;
 const rate = 30;
 const maps = $('#maps'), fieldWeather = $('#weather');
+const isWinter=()=>$('#game').classList.contains('winter');
 const dialogs = [maps,guide];
 const armyPanels = all('.army');
 const health = all('.side');
@@ -83,6 +84,7 @@ function deploy() {
       dir:side?-1:1,view:0,moving:false,cowering:false,wound:0,status:0});
   }
   restorePositions();
+  Front.reset();
   setPhase('setup');
   Camera.fit();
 }
@@ -98,8 +100,8 @@ function setPhase(next) {
   $('#game').classList.toggle('paused',phase==='paused');
   $('#game').classList.toggle('finished',phase==='finished');
   const [label,art] = {
-    setup:['Start Battle','swords'], running:['Pause','pause'],
-    paused:['Resume','play'], finished:['Rematch','swords']
+    setup:['Start Battle','advance'], running:['Pause','pause'],
+    paused:['Resume','play'], finished:['Rematch','advance']
   }[phase];
   start.querySelector('span').textContent=label;
   start.title=label+' (Space)';
@@ -146,8 +148,8 @@ function finish(result) {
   endTime=displayTime;
   setPhase('finished');
   const icon=$('#outcome canvas');
-  Art.icon(icon,'shield',win);
   icon.hidden=win===2;
+  if(!icon.hidden) Art.icon(icon,'badge',win);
   $('#outcome h2').textContent=win===2?'Draw':sides[win]+' Army wins!';
   const count=win===2?0:state[27+win];
   $('#outcome p').textContent=(win===2?'Both armies fell':count+' alive')+' · '+$('#day').textContent+' · '+$('#timer').textContent;
@@ -196,6 +198,7 @@ function step() {
       actor.dy=0;
     }
   }
+  Front.step(tick);
   if (hit && tick%2===0) {
     tone(94,.1,.05); tone(710+(tick%7)*101,.065,.024,'square');
   }
@@ -241,6 +244,7 @@ function tracer(a,tick) {
   const rail=a.kind===14, pulse=a.kind===16;
   if(age>(magic?5:rail?4:2) || ![3,5,6,8,11,14,16,17,19].includes(a.kind)) return;
   const target=actors[a.aim];
+  if(!target) return;
   const miss=state[a.i+17]===state[a.i+8];
   const dx=target.sx-a.sx, dy=target.sy-a.sy+(miss?24:0);
   if(rail || pulse) {
@@ -259,16 +263,35 @@ function tracer(a,tick) {
     ctx.restore();
     return;
   }
+  if(!magic) {
+    // A short streak crosses the intervening ground over three ticks.
+    const from=age/3, to=from+.30;
+    const x=a.sx+a.dir*10,y=a.sy-12;
+    const vx=dx-a.dir*10,vy=dy+2;
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    if(age===0) Ordnance.muzzle(ctx,x,y,a.kind===8 || a.kind===11);
+    ctx.beginPath();
+    ctx.moveTo(x+from*vx,y+from*vy);
+    ctx.lineTo(x+to*vx,y+to*vy);
+    ctx.lineWidth=3;
+    ctx.strokeStyle='#ff78132e';
+    ctx.stroke();
+    ctx.lineWidth=1;
+    ctx.strokeStyle='#ffc16ed6';
+    ctx.stroke();
+    ctx.fillStyle='#fff3ba';
+    ctx.fillRect(Math.round(x+to*vx),Math.round(y+to*vy),2,1);
+    ctx.restore();
+    return;
+  }
   const n=Math.ceil(Math.hypot(dx,dy));
   for (let i=0;i<n;i++) {
     const p=i/n;
-    if(!magic && Math.abs(p-(age+.5)/3)>.16) continue;
-    const noise=magic?Math.sin(i*.48+tick)*Math.sin(p*3.14)*4:0;
+    const noise=Math.sin(i*.48+tick)*Math.sin(p*3.14)*4;
     const x=Math.round(a.sx+dx*p+noise),y=Math.round(a.sy+dy*p-11+noise);
-    if(magic) {
-      ctx.fillStyle='#1ab7ff73'; ctx.fillRect(x-1,y-1,3,3);
-    }
-    ctx.fillStyle=magic?'#d7ffff':'#fff098'; ctx.fillRect(x,y,2,1);
+    ctx.fillStyle='#1ab7ff73'; ctx.fillRect(x-1,y-1,3,3);
+    ctx.fillStyle='#d7ffff'; ctx.fillRect(x,y,2,1);
   }
 }
 
@@ -293,16 +316,11 @@ function draw() {
   const tick=state[26];
   // Settle the last volley while leaving the simulation and all casualties frozen.
   const fxTick=tick+(phase==='finished'?Math.floor((displayTime-endTime)*rate):0);
+  const snow=isWinter();
   ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(snow) Front.snow(ctx,cx,cy,portrait);
   if(state[33]) Terrain.draw(ctx,state,cx,cy,portrait);
-  Ordnance.ground(ctx,tick);
-  Cover.draw(ctx,state,screenAt,ghost?.type===3?null:ghost);
-  if(ghost?.type===3) drawMinePreview(ghost);
-  if(state[36]) {
-    // Leave the uniforms a little brighter than the ground in moonlight.
-    ctx.fillStyle='rgba(3,10,35,'+state[36]*.59+')';
-    ctx.fillRect(0,0,canvas.width,canvas.height);
-  }
+  Front.tracks(ctx,snow,portrait);
   for (const a of actors) {
     const [x,y]=screenAt(a.x,a.y);
     a.sx=Math.round(x);
@@ -310,6 +328,15 @@ function draw() {
     const [dx,dy]=project(a.dx??(a.side?-10:10),a.dy??0);
     if (Math.abs(dx)>1) a.dir=Math.sign(dx);
     a.view=Math.abs(dy)>Math.abs(dx)*.61?Math.sign(dy):0;
+  }
+  if(state[33] || snow) Scenery.draw(ctx,state,snow,portrait);
+  Ordnance.ground(ctx,fxTick);
+  Cover.draw(ctx,state,screenAt,ghost?.type===3?null:ghost);
+  if(ghost?.type===3) drawMinePreview(ghost);
+  if(state[36]) {
+    // Leave the uniforms a little brighter than the ground in moonlight.
+    ctx.fillStyle='rgba(3,10,35,'+state[36]*.59+')';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
   }
   drawAftermath(tick);
   const live=actors.filter(a=>state[a.i+2]>0 && a.sx>=-140 && a.sx<=canvas.width+140 &&
@@ -388,7 +415,8 @@ function draw() {
     ctx.fillStyle=p.color;
     ctx.fillRect(Math.round(x+dt*p.dx),Math.round(y-11+dt*p.dy+.12*dt*dt),dt<7?2:1,2);
   }
-  if (!fieldWeather.hidden) Weather.draw(fieldWeather,displayTime,reduceMotion,
+  if(snow) Weather.snow(fieldWeather,displayTime,reduceMotion,state[36],cx-canvas.width/2,cy-canvas.height/2);
+  else if (!fieldWeather.hidden) Weather.draw(fieldWeather,displayTime,reduceMotion,
     phase==='setup' ? .65 : state[35],state[36],state[51],cx-canvas.width/2,cy-canvas.height/2);
   // Small drifting pollen motes over the meadow.
   if (!reduceMotion && $('#game').classList.contains('meadow')) for (let n=0;n<26;n++) {
@@ -423,8 +451,8 @@ function setupControls() {
   $('#map').onclick=()=>maps.showModal();
   const wind=$('#wind');
   function updateWeather() {
-    wind.hidden=$('#game').classList.contains('meadow');
-    fieldWeather.hidden=wind.hidden || wind.getAttribute('aria-pressed')==='false';
+    wind.hidden=!$('#game').classList.contains('desert');
+    fieldWeather.hidden=!isWinter() && (wind.hidden || wind.getAttribute('aria-pressed')==='false');
   }
 
   wind.onclick=()=>{
@@ -436,6 +464,7 @@ function setupControls() {
   updateWeather();
   all('[data-map]').forEach(btn=>btn.onclick=()=>{
     $('#game').className=btn.dataset.map;
+    selectWorks(btn.dataset.map);
     $('#map span').textContent=btn.textContent;
     all('[data-map]').forEach(other=>other.setAttribute('aria-pressed',btn===other));
     maps.close();
@@ -448,7 +477,7 @@ function setupControls() {
     if (phase==='setup') {
       roster.splice(0,roster.length,...defaults,...defaults);
       shapes.fill(0);
-      works.length=0;
+      resetWorks();
       custom.forEach(m=>m.clear());
     }
     deploy();

@@ -86,9 +86,9 @@ const Weather = (() => {
         const light = sat(.67 + .19*body - .48*near - .32*far + spark*.78);
         const rim = sat((dx*dx + dy*dy)*3.65);
         const opacity = .09 + body*(.54 + .27*rim) + spark*.32 + rim*.062;
-        bytes[p*4]   = 19 + light*69 + daylight*(88 + light*77);
-        bytes[p*4+1] = 22 + light*75 + daylight*(29 + light*69);
-        bytes[p*4+2] = 37 + light*86 + daylight*(-9 + light*24);
+        bytes[p*4]   = 19 + light*69 + daylight*(96 + light*73);
+        bytes[p*4+1] = 22 + light*75 + daylight*(54 + light*68);
+        bytes[p*4+2] = 37 + light*86 + daylight*(6 + light*48);
         bytes[p*4+3] = 255 * strength * Math.min(.86, opacity);
       }
     }
@@ -188,5 +188,25 @@ const Weather = (() => {
     }
     ctx.restore();
   }
-  return {draw};
+  const flakes=Array.from({length:700},()=>({
+    x:random(),y:random(),fall:12+random()*28,depth:.24+random()*.74,phase:random()*6.28
+  }));
+  function snow(canvas,seconds,reducedMotion,night,panX,panY) {
+    const {width:w,height:h}=canvas, g=canvas.getContext('2d');
+    const t=reducedMotion?0:seconds;
+    g.clearRect(0,0,w,h);
+    g.fillStyle='#f0f7fc';
+    const wind=24*t+Math.sin(t*.83)*13+Math.sin(t*.47)*18;
+    const count=Math.min(flakes.length,Math.ceil(w*h/975));
+    for(let n=0;n<count;n++){
+      const f=flakes[n],z=f.depth;
+      const u=f.x+((wind+panX)*z+Math.sin(t+f.phase)*6)/w;
+      const v=f.y+((t*f.fall+panY)*z+Math.cos(t*.7+f.phase)*5)/h;
+      const size=z>.87?2:1;
+      g.globalAlpha=(.16+z*.47)*(1-night*.46);
+      g.fillRect(Math.floor((u-Math.floor(u))*w),Math.floor((v-Math.floor(v))*h),size,size);
+    }
+    g.globalAlpha=1;
+  }
+  return {draw,snow};
 })();

@@ -31,16 +31,38 @@ function updateSky() {
   $('#timer').textContent=stamp;
   $('#day').textContent='Day '+day;
   $('#clock').classList.toggle('night',night>.45);
-  $('#climate').textContent=state[35]?'Sandstorm':night>.45?'Nightfall':'Clear skies';
+  $('#climate').textContent=state[35]?'Sandstorm':isWinter()?'Snowfall':night>.45?'Nightfall':'Clear skies';
   $('#visibility').textContent='Sight '+Math.round(100*state[37]/235)+'%';
   $('#accuracy').textContent='Aim '+Math.round(100-52*state[35]-12*night)+'%';
   const twilight=(1-Math.abs(night*2-1))*.28;
-  $('#light').style.background=`linear-gradient(#100c16a1,transparent 34%,#170b0e14 60%,#100b11b3),
-    linear-gradient(140deg,rgba(193,53,18,${twilight}),transparent),
-    rgba(3,10,35,${.06+.17*night})`;
+  $('#light').style.background=`linear-gradient(#0b1016a6,transparent 27%,transparent 65%,#080c12a6),
+    linear-gradient(145deg,rgba(227,111,46,${twilight}),transparent),
+    rgba(9,18,37,${.025+.18*night})`;
 }
 
-const works=[];
+// The two prepared lines use the same editable cover as a hand-dug trench.
+// Keep these separate so switching environments retains the user's defenses.
+const fieldworks={desert:[],meadow:[],winter:trenchLines()};
+let works=fieldworks.desert;
+function selectWorks(map) {
+  works=fieldworks[map];
+}
+
+function trenchLines() {
+  const trenches=[];
+  for(const side of [-1,1]) {
+    for(let n=-2;n<=2;n++) {
+      const offset=[9,-2,-12,0,11][n+2];
+      trenches.push({type:1,x:side*(156+offset)+n*22,y:n*62});
+    }
+  }
+  return trenches;
+}
+
+function resetWorks() {
+  works.length=0;
+  if(works===fieldworks.winter) works.push(...trenchLines());
+}
 let building=0, ghost=null;
 function syncWorks() {
   // One ordered placement history, separate regions for shelter and mines.

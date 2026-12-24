@@ -2,54 +2,34 @@
 const Art = (() => {
   const ink = '#141416', white = '#ffedc7', gold = '#e6b766';
   const fabric = [
-    ['#102346','#183c7d','#1d5ab3','#397fd5','#66b5eb'],
-    ['#5a1720','#901624','#c62529','#eb3b2e','#ff7654']
+    ['#162f40','#264764','#39678c','#5084ab','#81b4d7'],
+    ['#441d1d','#722826','#a73d30','#c8533c','#eb8665']
   ];
   function icon(canvas, type, team=0) {
     const g = canvas.getContext('2d');
     const w=canvas.width, h=canvas.height;
     g.clearRect(0,0,w,h);
     const rect=(x,y,b,d,c=white) => { g.fillStyle=c; g.fillRect(x,y,b,d); };
-    function shield(x,y) {
+    if (type==='badge') {
       const palette=fabric[team];
-      for (let j=0;j<20;j++) {
-        const inset = j<2 ? 2-j : Math.max(0,Math.floor((j-9)*0.8));
-        const width=18-2*inset;
-        rect(x+inset,y+j,width,1,ink);
-        if (j>0 && j<19) rect(x+inset+1,y+j,width-2,1,j<3?white:'#d58432');
-        if (j>1 && j<18) rect(x+inset+2,y+j,width-4,1,gold);
-        if (j>2 && j<17) {
-          rect(x+inset+3,y+j,width-6,1,palette[j===3?4:2]);
-          rect(x+9,y+j,(width-6)/2,1,palette[j===3?3:1]);
-        }
-      }
-      for(let i=0;i<8;i++) {
-        const h=Math.abs(3.5-i)|0;
-        rect(x+5+i,y+5+h,1,2,white);
-        rect(x+5+i,y+9+h,1,2,gold);
+      rect(0,0,18,21,ink);
+      rect(1,1,16,19,palette[4]);
+      rect(1,2,16,17,palette[1]);
+      rect(2,2,14,16,palette[2]);
+      rect(3,16,12,1,palette[4]);
+      for(let i=0;i<12;i++) {
+        const y=4+Math.floor(Math.abs(i-5.5)*.57);
+        rect(i+3,y,1,3,white);
+        rect(i+3,y+5,1,3,white);
       }
     }
-    function swords() {
-      for (let i=0;i<2;i++) {
-        g.save();
-        if (i) { g.translate(w,0); g.scale(-1,1); }
-        for (let step=0;step<2;step++) {
-          const edge=1-step;
-          function paint(x,y,b,d,c) { rect(x-edge,y-edge,b+edge*2,d+edge*2,edge?ink:c); }
-          const d=w-9;
-          for (let j=0;j<d;j++) {
-            paint(3+j,3+j,j?4:3,j?4:3,'#8194b4');
-            paint(3+j,3+j,j?2:1,3,'#f4fff9');
-          }
-          for (let j=0;j<5;j++) paint(d+2+j,d+2+j,2,2,'#93482c');
-          for (let j=0;j<8;j++) paint(d+j-1,d+6-j,2,2,j<4?gold:'#e18b29');
-          paint(w-4,w-4,3,3,gold);
-        }
-        g.restore();
+    if (type==='advance') {
+      for(let i=0;i<16;i++) {
+        const x=2+Math.floor((7.5-Math.abs(i-7.5))*.82);
+        rect(x,4+i,5,1,gold);
+        rect(x+9,4+i,5,1,white);
       }
     }
-    if (type==='shield') shield(0,0);
-    if (type==='swords') swords();
     if (type==='crest') {
       // A winged skull in a steel field helmet.
       for(let j=0;j<4;j++) {

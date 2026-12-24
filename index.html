@@ -13,6 +13,8 @@
   <script defer src="art.js"></script>
   <script defer src="weather.js"></script>
   <script defer src="terrain.js"></script>
+  <script defer src="front.js"></script>
+  <script defer src="scenery.js"></script>
   <script defer src="cover.js"></script>
   <script defer src="battlefield.js"></script>
   <script defer src="aftermath.js"></script>
@@ -32,7 +34,7 @@
     <div class="head-center">
       <div id="score" class="steel" aria-label="Surviving troops and battle time">
         <div class="side blue">
-          <canvas data-art="shield" width="18" height="21"></canvas>
+          <canvas data-art="badge" width="18" height="21"></canvas>
           <span id="blue-alive" aria-label="Blue troops"></span>
           <small class="order" aria-label="Blue orders"></small>
           <div class="bar"><div></div></div>
@@ -42,7 +44,7 @@
           <time id="timer">06:00</time>
         </div>
         <div class="side red">
-          <canvas data-art="shield" width="18" height="21"></canvas>
+          <canvas data-art="badge" width="18" height="21"></canvas>
           <span id="red-alive" aria-label="Red troops"></span>
           <small class="order" aria-label="Red orders"></small>
           <div class="bar"><div></div></div>
@@ -107,7 +109,8 @@
     <form method="dialog"><button aria-label="Close">×</button></form>
     <h2 id="map-title">Choose battlefield</h2>
     <div class="map-list">
-      <button data-map="desert" aria-pressed="true"><img src="assets/dustfall.png" alt="">Dustfall Desert</button>
+      <button data-map="desert" aria-pressed="true"><img src="assets/dustfall-preview.jpg" alt="">Dustfall Desert</button>
+      <button data-map="winter" aria-pressed="false"><img src="assets/frostline.jpg" alt="">Frostline</button>
       <button data-map="meadow" aria-pressed="false"><img src="assets/meadow.png" alt="">Test Ground</button>
     </div>
   </dialog>
@@ -122,6 +125,7 @@
     <p><b>Support.</b> Generals give advance, flank and rally orders. Pause to see each army’s orders. Field medics have two dressings each. Mortars fire arcing shells that can hurt both sides.</p>
     <p><b>Fieldworks.</b> Place trenches, sandbags or mines. A shield marks troops in cover. Only enemies trigger mines, but anyone nearby can get hurt. Tap Fieldworks again or press Escape to finish laying mines.</p>
     <p><b>Desert.</b> Wind shortens sight and spoils aim. Deep pits and collapsing dunes kill. Toggle the storm with the wind button. Test Ground has stable terrain.</p>
+    <p><b>Frostline.</b> The snowfields have two prepared trench lines. Both armies can use them. Remove them with Fieldworks → Clear all. Structures around the edges are scenery.</p>
     <p><b>Nightfall.</b> Each cycle lasts 36 seconds at 1x. Torchbearers spread through the formation and improve night sight and aim for nearby troops on either side.</p>
     <p><b>Morale.</b> Panicked troops seek cover or fall back. Machines and golems never panic. Critically wounded soldiers crawl toward home and remain in the count until they die.</p>
     <div class="shortcuts"><span><kbd>Space</kbd> Start / Pause</span><span><kbd>R</kbd> Reset</span><span><kbd>M</kbd> Sound</span></div>

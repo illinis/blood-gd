@@ -4,11 +4,11 @@ Open [index.html](index.html) in a modern browser. The compiled Blood simulation
 
 ## Set up a battle
 
-1. **Choose the battlefield** under the clock. Dustfall Desert opens with a severe sandstorm. Use the wind button to calm the weather. Choose Test Ground for a meadow with stable terrain.
+1. **Choose the battlefield** under the clock. Dustfall Desert opens with a severe sandstorm. Use the wind button to calm the weather. Frostline has a snow-covered supply depot and two prepared trench lines. Choose Test Ground for an open meadow.
 2. **Build each army.** Click the number next to Blue Army or Red Army to scale its current mix to 50, 100, 250 or 500 troops and reapply its formation. Open a troop card to type an exact count for each type. The ± buttons adjust by one, or by ten with Shift. Each army needs 1–500 troops, in any combination.
 3. **Choose each side’s formation** from the Ranks menu. Ranks forms an isometric block, Line spreads the front, Wedge leads with a spearhead, and Column forms a narrow advance. Applying a formation replaces only that side’s manual placements.
 4. **Fine-tune positions** by dragging troops on your half of the battlefield. Shift-drag moves all units of that type. Drag a flag to move the entire army. On a touchscreen you can tap a unit, flag or the move icon beside a unit type, then tap the destination. The outlined area shows the deployment zone.
-5. **Open Fieldworks** to place up to six trenches or sandbag walls and twelve mines on each half. Both armies can use cover. Each mine belongs to the army on its half of the field. Tap to lay multiple mines, then tap Fieldworks or press Escape to finish. Reopen the menu to undo or clear placements.
+5. **Open Fieldworks** to place up to six trenches or sandbag walls and twelve mines on each half. Both armies can use cover. Each mine belongs to the army on its half of the field. Tap to lay multiple mines, then tap Fieldworks or press Escape to finish. Reopen the menu to undo or clear placements. Each map remembers its own fieldworks until reset or reload.
 6. **Start Battle** to let both armies fight automatically. The deployment controls disappear. The counters include everyone still alive, even wounded or panicked troops. The battle ends when one side reaches zero. Both sides reaching zero in the same tick is a draw.
 
 ## Watch a battle
@@ -28,9 +28,10 @@ Each default army fields one general, two mortar crews and two field medics. Ope
 - **Mortar crews** fire at reported positions, including beyond direct sight. A round takes 0.8 seconds to arrive, so a moving target can escape the blast. Crews use sidearms at close range.
 - **Mines** detonate once when an enemy enters the marked circle. Mines and mortar shells can injure either army. Cover reduces blast damage and shock.
 
-## Surviving Dustfall
+## Battlefield conditions
 
-- **Shifting sand.** Both battlefields span 1,830 by 858 ground units. The desert grid updates ten times per second. The storm scours new hollows every 0.8 seconds and deposits sand in ridges. High dunes and hollows slow movement. Deep pits and collapsing slip faces can bury soldiers from either army. Turning off the storm stops lethal erosion and leaves a gentle drift.
+- **Shifting sand.** All three battlefields span 1,830 by 858 ground units. The desert grid updates ten times per second. The storm scours new hollows every 0.8 seconds and deposits sand in ridges. High dunes and hollows slow movement. Deep pits and collapsing slip faces can bury soldiers from either army. Turning off the storm stops lethal erosion and leaves a gentle drift.
+- **Snow and trenches.** Frostline opens with five connected sections of trench on each side. Clear them in Fieldworks or press Reset in setup to restore the original lines. Snowfall leaves sight and aim unchanged. Buildings, trees, wheel tracks and old craters are scenery. Troops can pass through them.
 - **Sight and aim.** The readouts show sight relative to clear daylight and the base chance to land a ranged hit. Storms and darkness reduce both sight and accuracy. At 1x speed, each 36-second cycle has 18 seconds of daylight and 18 seconds of night including twilight. Battles start at 06:00.
 - **Cover.** Trenches cut ranged damage by 58% and sand damage by 80%. Sandbags cut these by 42% and 45%. Ranged units hold their ground in cover for up to eight seconds before advancing if the enemy stays out of reach.
 - **Torchlight.** Formations place the first torch near the center, then spread the others across the biggest gaps. Bearers try to stay alongside other troops. Their flames improve night sight and aim for either side within 80 ground units. The effect fades with distance and stops when a bearer starts crawling or dies.
@@ -80,8 +81,9 @@ The optional desktop and touch test uses Playwright and Chromium. With `playwrig
 - [desert.blood](src/desert.blood) transports sand on a 161 by 121 grid, conserves displaced material, and sets sight distance and the time of day. [morale.blood](src/morale.blood) handles burial, limb injuries, panic, retreat and bleeding.
 - [command.blood](src/command.blood) distributes torches and selects orders. [ordnance.blood](src/ordnance.blood) resolves timed shell impacts, mines and blast damage. [ordnance.js](ordnance.js) draws their flight, smoke, flashes and scorch marks.
 - [terrain.js](terrain.js) shades the same grid that troops move across. [cover.js](cover.js) draws fortifications, [battlefield.js](battlefield.js) handles placement and time of day, and [aftermath.js](aftermath.js) keeps fallen troops and blood anchored to the shifting ground.
+- [front.js](front.js) draws snow, rutted roads, shell holes and vehicle tracks. [scenery.js](scenery.js) draws the outposts and trees. The desert and winter thumbnails are screenshots of these in-game maps.
 - [build.mjs](build.mjs) compiles the exported Blood function to WebAssembly and embeds the bytes in a classic script for offline loading.
 - [game.js](game.js) runs the clock, controls and combat effects. [camera.js](camera.js) controls zoom, pan and tracking. [deployment.js](deployment.js) writes player positions into Blood’s shared memory before the first tick.
-- [lighting.js](lighting.js) projects flickering pools of light onto local dune slopes, shades voxel faces and casts silhouettes away from the strongest nearby torch.
+- [lighting.js](lighting.js) casts long shadows in low sunlight, projects flickering pools of light onto local dune slopes, shades voxel faces and casts silhouettes away from the strongest nearby torch.
 - [units.js](units.js) and [extra-units.js](extra-units.js) rasterize 3D models into pixel sprites. [art.js](art.js) draws the interface icons and standards. [weather.js](weather.js) layers animated sand over the field with a separate random seed.
 - The generated background art is documented in [Dustfall Desert](assets/desert.md) and [Test Ground](assets/meadow.md). [Jersey 10](https://github.com/google/fonts/tree/main/ofl/jersey10) is included under the [SIL Open Font License](assets/OFL.txt).

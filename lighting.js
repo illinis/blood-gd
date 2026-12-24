@@ -108,6 +108,20 @@ const Lighting = (() => {
   }
 
   function ground(ctx) {
+    // Project a cached silhouette along the same diagonal as the trees.
+    if(night<1) {
+      const sky=Math.min(1,(state[39]%1)*2);
+      const low=1-Math.sin(sky*Math.PI),reach=.55+low*.66;
+      ctx.save();
+      ctx.globalAlpha=(isWinter() ? .33 : .37)*(1-night)*(1-.32*state[35]);
+      for(const a of receivers) {
+        if(a.sx< -64 || a.sy< -64 || a.sx>ctx.canvas.width+64 || a.sy>ctx.canvas.height+64) continue;
+        const h=a.status===2 ? .32 : 1;
+        ctx.setTransform(a.dir*.92,-.12*a.dir,-reach*h,-(.35+low*.29)*h,a.sx,a.sy);
+        ctx.drawImage(shadowOf(a),-Troops.origin,-Troops.ground);
+      }
+      ctx.restore();
+    }
     if(!lights.length) return;
     ctx.save();
     for(const l of lights) {

@@ -64,9 +64,11 @@ const Cover = (() => {
     }
   }
 
-  const dirt=['#301a19','#56291c','#733920','#a6552b','#ce773b','#ef9b51'];
+  const dirt=['#301a19','#573b2e','#78573e','#a77b52','#cda575','#e7c79a'];
+  const frost=['#29211f','#463e36','#776958','#9a9080','#c7c6be','#f2f3ee'];
   const jitter=[0,1,1,0,-1,-2,-2,-1,0,2,1,0,-1];
-  function trench(g,point,portrait) {
+  function trench(g,point,portrait,snow) {
+    const bank=snow?frost:dirt;
     // Each slice is a cross section through the dirt lip, timber support,
     // duckboards and the deep shadow on the opposite wall.
     for(let t=-31;t<=31;t+=portrait?1:2) {
@@ -79,25 +81,31 @@ const Cover = (() => {
         if(portrait) g.fillRect(x,y+Math.round(a*.66),2,Math.ceil((b-a)*.66));
         else g.fillRect(x+a,y,b-a,2);
       };
-      cross(left-3,right+3,dirt[1]);
-      cross(left-3,left+2,dirt[j%4===0?3:4]);
-      cross(left-1,left+1,dirt[j%5===0?3:5]);
-      cross(right-2,right+2,dirt[j%3===0?2:3]);
-      cross(right-2,right,dirt[4]);
+      // Dragged earth and flecks of spoil soften the cut edge of the bank.
+      const scatter=3+(j*31%11);
+      cross(left-scatter,right+scatter,snow?'#514c4439':'#4632234f');
+      cross(left-5,right+7,snow?'#6f5e4a57':'#26171a47');
+      cross(left-scatter-3,left-scatter,'#463d3657');
+      cross(right+scatter,right+scatter+2,bank[j%3+2]);
+      cross(left-3,right+3,bank[1]);
+      cross(left-3,left+2,bank[j%4===0?3:4]);
+      cross(left-1,left+1,bank[j%5===0?3:5]);
+      cross(right-2,right+2,bank[j%3===0?2:3]);
+      cross(right-2,right,bank[4]);
       if(j<3 || j>59) continue;
       cross(turn-9,turn+9,'#1c1216');
-      cross(turn-8,turn-5,dirt[1]);
-      cross(turn+4,turn+8,'#5b3b2b');
+      cross(turn-8,turn-5,bank[1]);
+      cross(turn+4,turn+8,bank[1]);
       // Gaps between planks and piles interrupt the dark retaining walls.
-      if(j%6>=2) cross(turn-4,turn+2,j%12<6?'#513226':'#422921');
-      if(j%6===2) cross(turn-4,turn+1,'#805235');
+      if(j%6>=2) cross(turn-4,turn+2,j%12<6?bank[1]:bank[0]);
+      if(j%6===2) cross(turn-4,turn+1,bank[2]);
       if(j%12<3) {
-        cross(turn-9,turn-6,'#81522f');
-        cross(turn+5,turn+9,'#ae7543');
-        cross(turn+6,turn+8,'#d7a364');
+        cross(turn-9,turn-6,bank[2]);
+        cross(turn+5,turn+9,bank[3]);
+        cross(turn+6,turn+8,bank[4]);
       }
-      if(j%5===0) cross(left-5,left-3,dirt[2]);
-      if(j%7===0) cross(right+4,right+6,dirt[4]);
+      if(j%5===0) cross(left-5,left-3,bank[2]);
+      if(j%7===0) cross(right+4,right+6,bank[4]);
     }
   }
 
@@ -116,6 +124,7 @@ const Cover = (() => {
   }
 
   function draw(ctx,state,screen,preview) {
+    const snow=isWinter();
     function section(type,x,y,ghost) {
       const point=(across,along)=>{
         const [px,py]=screen(x+across+slope*along,y+along);
@@ -124,7 +133,7 @@ const Cover = (() => {
       const portrait=Math.abs(point(0,30)[0]-point(0,-30)[0])>40;
       ctx.save();
       if(ghost) ctx.globalAlpha*=ghost.valid ? .64 : .3;
-      if(type===1) trench(ctx,point,portrait);
+      if(type===1) trench(ctx,point,portrait,snow);
       if(type===2) sandbags(ctx,point,portrait);
       ctx.restore();
       if(ghost) footprint(ctx,point,ghost.valid);
