@@ -1,0 +1,308 @@
+namespace skirmish
+
+// All IDs crossing the shared buffer are one-based. The second membership
+// value is the soldier's position in the file, retained across casualties.
+priv fn member(j: u64) -> u64 { 82538 + j * 2 }
+
+// Members 0..4, acting leader, fit strength, objective x/y, smoke ID/tick,
+// assault house, throw tick, origin x/y, window, thrower, group mean x/y,
+// approach house, thrower's house/window, detonation tick, approach start.
+priv fn squad(n: u64) -> u64 { 84538 + n * 24 }
+
+priv fn line_troop(s: [f32], j: u64) -> bool {
+    let kind = s[slot(j) + 5].to_u64()
+    kind < 17 && infantry(kind) && s[member(j)] == 0.0
+}
+
+// Match from the final, player-edited deployment. Never pull a lone picket
+// across town to fill a file. Prefer a shooter for the first guard's partner.
+priv fn form_squads(mut s: [f32]) {
+    for first in 0..s[25].to_u64() {
+        if !line_troop(s, first) { continue }
+        let i = slot(first)
+        let end = if s[i + 4] == 0.0 { s[32].to_u64() } else { s[25].to_u64() }
+        let q = squad(s[0].to_u64())
+        for rank in 1..5u64 {
+            let best = end
+            let score = 20000.0f32
+            for j in first+1..end {
+                if !line_troop(s, j) { continue }
+                let k = slot(j)
+                let dx = s[k] - s[i]
+                let dy = s[k + 1] - s[i + 1]
+                let d2 = dx * dx + dy * dy
+                if d2 > 14400.0 { continue }
+                if rank == 1 && s[i + 5] == 0.0 && s[k + 5] == 3.0 { d2 *= 0.22 }
+                if d2 < score {
+                    score = d2
+                    best = j
+                }
+            }
+            if best == end { break }
+            if rank == 1 {
+                s[0] += 1.0
+                s[q] = (first + 1).to_f32()
+                s[member(first)] = s[0]
+            }
+            s[q + rank] = (best + 1).to_f32()
+            s[member(best)] = s[0]
+            s[member(best) + 1] = rank.to_f32()
+        }
+    }
+}
+
+priv fn ready(s: [f32], j: u64) -> bool {
+    let i = slot(j)
+    s[i + 2] > 0.0 && s[i + 16] == 0.0 && !in_flight(s, j) && s[26] >= s[brain(j) + 1]
+}
+
+priv fn regroup(mut s: [f32], q: u64) {
+    let leader = 0.0f32
+    let x = 0.0f32
+    let y = 0.0f32
+    let count = 0.0f32
+    for r in 0..5u64 {
+        if s[q + r] == 0.0 { break }
+        let j = s[q + r].to_u64() - 1
+        if !ready(s, j) { continue }
+        if leader == 0.0 || s[q + 5] == s[q + r] { leader = s[q + r] }
+        x += s[slot(j)]
+        y += s[slot(j) + 1]
+        count += 1.0
+    }
+    s[q + 5] = leader
+    s[q + 6] = count
+    if count > 0.0 {
+        s[q + 17] = x / count
+        s[q + 18] = y / count
+    }
+}
+
+// The grenade stays with the room, not the defender. Recheck occupancy
+// when the fuse expires, even if the thrower is dead. Masonry contains
+// the blast, but cannot shield occupants from a grenade inside the room.
+priv fn detonate(mut s: [f32], q: u64) {
+    let id = s[q + 11]
+    let p = structure(id.to_u64() - 1)
+    s[q + 22] = s[26]
+    s[3] += 1.0
+    if s[p + 5] <= 0.0 {
+        blast(mut s, s[p + 1], s[p + 2], 38.0f32, 34.0f32)
+        return
+    }
+    for j in 0..s[25].to_u64() {
+        let h = post(j)
+        if s[h] != id { continue }
+        let i = slot(j)
+        let direct = s[h + 1] == s[q + 15]
+        s[i + 10] += if direct { 34.0f32 } else { 17.0f32 }
+        s[i + 21] += 0.48
+        s[brain(j) + 1] = s[26] + 20.0f32
+        s[59] += 1.0
+    }
+}
+
+// A pair closes to throwing distance. The rest can still return fire.
+// Reserve the window for the duration of the fuse and the initial rush.
+priv fn find_window(mut s: [f32], q: u64, blocks: [u32], windows: [u32], mut reserved: [bool]) {
+    let owner = s[slot(s[q + 5].to_u64() - 1) + 4] + 1.0f32
+    let nearest = 158.0f32 * 158.0f32
+    let chosen = 0u64
+    let thrower = 0u64
+    for n in 0..s[54].to_u64() {
+        if windows[n] == 0 || reserved[n] { continue }
+        let p = structure(n)
+        if s[p + 9] == owner || s[p + 5] <= 0.0 { continue }
+        let dx = s[p + 1] - s[q + 17]
+        let dy = s[p + 2] - s[q + 18]
+        if dx * dx + dy * dy > 40000.0 { continue }
+        for r in 0..5u64 {
+            if s[q + r] == 0.0 { break }
+            let j = s[q + r].to_u64() - 1
+            let i = slot(j)
+            let u = s[p + 1] - s[i]
+            let v = s[p + 2] - s[i + 1]
+            let d2 = u * u + v * v
+            if d2 >= nearest || d2 < 100.0 || !ready(s, j) || (s[i + 13].to_u32() & 1u32) != 0 { continue }
+            if screened(s, blocks, i, p + 1) { continue }
+            if d2 > 4096.0 && obscured(s, i, p + 1) { continue }
+            nearest = d2
+            chosen = n + 1
+            thrower = j
+        }
+    }
+    if chosen == 0 {
+        s[q + 19] = 0.0
+        return
+    }
+    if s[q + 19] != chosen.to_f32() {
+        s[q + 19] = chosen.to_f32()
+        s[q + 23] = s[26]
+    }
+    if nearest > 94.0f32 * 94.0f32 { return }
+    let i = slot(thrower)
+    let h = post(thrower)
+    reserved[chosen - 1] = true
+    s[q + 11] = chosen.to_f32()
+    s[q + 12] = s[26]
+    s[q + 13] = s[i]
+    s[q + 14] = s[i + 1]
+    s[q + 15] = s[post(windows[chosen - 1].to_u64() - 1) + 1]
+    s[q + 16] = (thrower + 1).to_f32()
+    s[q + 20] = if s[i + 14] == 3.0 { s[h] } else { 0.0f32 }
+    s[q + 21] = s[h + 1]
+    s[2] += 1.0
+}
+
+priv fn squad_orders(mut s: [f32], blocks: [u32], mut reports: [u32], columns: [u32], next: [u32]) {
+    let windows = [0u32; 100]
+    let reserved = [false; 100]
+    for j in 0..s[25].to_u64() {
+        if s[slot(j) + 14] == 3.0 {
+            windows[s[post(j)].to_u64() - 1] = (j + 1).to_u32()
+        }
+    }
+    for n in 0..s[0].to_u64() {
+        let q = squad(n)
+        if s[q + 12] == 0.0 { continue }
+        let age = s[26] - s[q + 12]
+        if age == 14.0 {
+            // The canister has just come through a window. Occupants
+            // duck during the fuse even if the thrower has since fallen.
+            for j in 0..s[25].to_u64() {
+                if s[post(j)] != s[q + 11] || s[slot(j) + 14] != 3.0 { continue }
+                let until = brain(j) + 1
+                s[until] = std.f32.max(s[until], s[26] + 13.0f32)
+            }
+        }
+        if age == 26.0 { detonate(mut s, q) }
+        if age < 95.0 { reserved[s[q + 11].to_u64() - 1] = true }
+    }
+    for n in 0..s[0].to_u64() {
+        let q = squad(n)
+        regroup(mut s, q)
+        if s[q + 6] < 2.0 { continue }
+        let leader = s[q + 5].to_u64() - 1
+        let i = slot(leader)
+        let crossing = s[q + 10] > 0.0 && s[26] - s[q + 10] < 138.0
+        if !crossing {
+            let cell = sector(s[i], s[i + 1])
+            let enemy = report(s, cell, s[i + 4].to_u64(), mut reports, columns, next)
+            s[q + 7] = s[slot(enemy)]
+            s[q + 8] = s[slot(enemy) + 1]
+        }
+        if s[26] > 1.0 && (s[26].to_u64() + n) % 5 != 0 { continue }
+        if s[q + 12] == 0.0 && (!crossing || s[26] - s[q + 10] >= 26.0) {
+            find_window(mut s, q, blocks, windows, mut reserved)
+        }
+        let cleared = s[q + 22] > 0.0 && s[26] - s[q + 22] >= 165.0
+        if s[q + 10] == 0.0 && (s[q + 12] == 0.0 || cleared) {
+            street_smoke(mut s, q, leader, s[q + 7], s[q + 8], blocks)
+        }
+    }
+}
+
+// Retain separation forces while moving to a common objective. The rush
+// has a short, capped speed boost. Foot wounds slow a soldier in every mode.
+priv fn rush(s: [f32], j: u64, dx: f32, dy: f32, vx: f32, vy: f32, mut motion: [f32]) {
+    let i = slot(j)
+    let wounded = (s[i + 13].to_u32() & 2u32) != 0
+    let pace = stats(s[i + 5].to_u64()).pace * if wounded { 0.42f32 } else { 1.38f32 }
+    let d = std.f32.max(1.0f32, std.f32.sqrt(dx * dx + dy * dy))
+    let x = dx * pace / d + vx * 0.52f32
+    let y = dy * pace / d + vy * 0.52f32
+    let scale = pace / std.f32.max(pace, std.f32.sqrt(x * x + y * y))
+    motion[2 * j] = x * scale
+    motion[2 * j + 1] = y * scale
+}
+
+priv fn storming(s: [f32], j: u64, house: u64) -> bool {
+    let id = s[member(j)].to_u64()
+    if id == 0 { return false }
+    let q = squad(id - 1)
+    s[q + 11] == house.to_f32() && s[q + 22] > 0.0 && s[26] - s[q + 22] < 165.0
+}
+
+priv fn squad_action(s: [f32], q: u64, j: u64, distance: f32, vx: f32, vy: f32, mut motion: [f32]) -> bool {
+    let i = slot(j)
+    let rank = s[member(j) + 1]
+    let front = s[q + 5] == (j + 1).to_f32() || rank == 1.0
+    if s[q + 12] > 0.0 && (s[q + 22] == 0.0 || s[26] - s[q + 22] < 165.0) {
+        let p = structure(s[q + 11].to_u64() - 1)
+        let dx = s[p + 1] - s[i]
+        let dy = s[p + 2] - s[i + 1]
+        if dx * dx + dy * dy > 40000.0 { return false }
+        // Stay outside until the blast. The rear pair can cover the
+        // thrower. Then enter in sequence, fighting at the threshold.
+        if s[q + 22] == 0.0 {
+            if s[q + 16] == (j + 1).to_f32() { return true }
+            if distance <= 30.0 { return false }
+            if !front && s[i + 7] >= 0.0 && distance <= stats(s[i + 5].to_u64()).reach { return false }
+            if dx * dx + dy * dy > 3600.0 { rush(s, j, dx, dy, vx, vy, mut motion) }
+            return true
+        }
+        let age = s[26] - s[q + 22]
+        if distance <= 34.0 || s[post(j)] == s[q + 11] { return false }
+        if age < rank * 3.0f32 { return true }
+        if s[p + 9] == s[i + 4] + 1.0f32 && s[p + 8] >= s[p + 4] { return false }
+        if dx * dx + dy * dy < 400.0 { return false }
+        rush(s, j, dx, dy, vx, vy, mut motion)
+        return true
+    }
+    if s[q + 6] < 2.0 || distance <= 40.0 { return false }
+    if s[q + 10] > 0.0 && s[26] - s[q + 10] < 138.0 {
+        let m = smoke_slot(s[q + 9].to_u64() - 1)
+        let age = s[26] - s[q + 10]
+        let dx = s[m + 3] - s[m + 1]
+        let dy = s[m + 4] - s[m + 2]
+        let scale = 1.0f32 / std.f32.sqrt(dx * dx + dy * dy)
+        let u = s[m + 3] - s[i]
+        let v = s[m + 4] - s[i + 1]
+        if u * u + v * v > 32400.0 { return false }
+        // Wait for the smoke to bloom, with the last shooters covering
+        // the first pair. Fan out on the far side instead of piling up.
+        if age < 19.0f32 + rank * 4.0f32 {
+            return front || s[m + 6] == (j + 1).to_f32() || s[i + 7] < 0.0
+        }
+        if (u * dx + v * dy) * scale < -40.0 { return false }
+        let offset = if rank == 0.0 { 0.0f32 } else if rank == 1.0 || rank == 3.0 { 17.0f32 } else { -17.0f32 }
+        rush(s, j, u + (dx * 51.0f32 - dy * offset) * scale, v + (dy * 51.0f32 + dx * offset) * scale, vx, vy, mut motion)
+        return true
+    }
+    if front && s[q + 12] == 0.0 && s[q + 19] > 0.0 && s[26] - s[q + 23] < 130.0 {
+        let p = structure(s[q + 19].to_u64() - 1)
+        if s[p + 9] == 0.0 || s[p + 9] == s[i + 4] + 1.0f32 { return false }
+        rush(s, j, s[p + 1] - s[i], s[p + 2] - s[i + 1], vx, vy, mut motion)
+        return true
+    }
+    false
+}
+
+// Stragglers close on the point soldier while the leader eases up if
+// the file stretches. Within mutual support distance the regular cover
+// search can peel shooters off to nearby windows on either side.
+priv fn march_together(s: [f32], q: u64, j: u64, vx: f32, vy: f32, mut motion: [f32]) -> bool {
+    let i = slot(j)
+    let lead = slot(s[q + 5].to_u64() - 1)
+    let dx = s[lead] - s[i]
+    let dy = s[lead + 1] - s[i + 1]
+    let d2 = dx * dx + dy * dy
+    if lead == i {
+        let x = s[q + 17] - s[i]
+        let y = s[q + 18] - s[i + 1]
+        if x * x + y * y <= 1225.0 { return false }
+        let scale = 0.72f32 / std.f32.max(1.0f32, std.f32.sqrt(vx * vx + vy * vy))
+        motion[2 * j] = vx * scale
+        motion[2 * j + 1] = vy * scale
+        return true
+    }
+    if d2 < 1764.0 || d2 > 48400.0 { return false }
+    let pull = 0.85f32 / std.f32.sqrt(d2)
+    let x = vx + dx * pull
+    let y = vy + dy * pull
+    let pace = stats(s[i + 5].to_u64()).pace * if (s[i + 13].to_u32() & 2u32) != 0 { 0.42f32 } else { 1.0f32 }
+    let scale = pace / std.f32.max(pace, std.f32.sqrt(x * x + y * y))
+    motion[2 * j] = x * scale
+    motion[2 * j + 1] = y * scale
+    true
+}

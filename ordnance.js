@@ -42,6 +42,7 @@ const Ordnance=(()=>{
     ash:[0x4b4341,0x645954,0x796e65,0x958b81,0xb2aa9d,0xd3c7ac,0xfcf6dd],
     dust:[0x452c1b,0x594330,0x79604b,0x977450,0xb99a73,0xd5b380,0xfde4ae],
     snow:[0x5d5652,0x777372,0x999597,0xb0ada9,0xc0bfc0,0xdddcdb,0xfffdf9],
+    moonlit:[0x1e2530,0x303645,0x424b58,0x535f6c,0x687583,0x8093a3,0xaebec8],
     flame:[0x7f1f13,0xc33912,0xff611c,0xff9231,0xffc75e,0xfff8a3,0xfffef2]
   };
   function billow(seed) {
@@ -379,5 +380,5 @@ const Ordnance=(()=>{
     g.globalCompositeOperation='source-over';
     g.globalAlpha=opacity;
   }
-  return {reset,step,ground,draw,muzzle,smoulder};
+  return {reset,step,ground,draw,muzzle,smoulder,sprites:{paint,clouds,flash,shade}};
 })();

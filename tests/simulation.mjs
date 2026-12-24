@@ -3,9 +3,10 @@ import test from 'node:test';
 import '../battle.js';
 
 const module = new WebAssembly.Module(Buffer.from(globalThis.battleWasm, 'base64'));
-const countsAt = 60, header = 100, stride = 24, capacity = 82538;
+const countsAt = 60, header = 100, stride = 24, capacity = 108858;
 const works = 24100, mine = 24136, sand = 24576, shell = 63538, brain = 67538;
 const structuresAt = 73538, shelterAt = 74538, impulseAt = 78538;
+const membersAt = 82538, squadsAt = 84538, squadStride = 24, smokeAt = 108538;
 const house = (x, y) => [3, x, y, 34, 3];
 const tree = (x, y) => [4, x, y, 19, 2];
 const rubble = (x, y) => [5, x, y, 34, 3];
@@ -449,6 +450,166 @@ test('Ashwick riflemen move between houses and seek nearby ruins on the advance'
     assert.equal(s[shelterAt],2);
     assert.equal(s[blueSlot+14],next===house?3:5);
     assert.equal(s[structuresAt+8],0);
+  }
+});
+
+test('Ashwick groups nearby infantry after deployment and replaces a fallen squad leader', () => {
+  const {state:s,preview,step}=deploy(platoon(0,0,0,0,0,0,2,17,18,19),army(4),17,[0,0],{city:true});
+  // Interleave the two clusters in roster order so the last manual positions
+  // must determine who advances together. Put the support crew right beside them.
+  const groups=[[],[]];
+  for(let j=0;j<s[32];j++) {
+    const i=header+j*stride, group=j%2;
+    if(s[i+5]===0) groups[group].push(j);
+    s.set([-400+12*j,group?145:-145],i);
+  }
+  assert.equal(preview(),0);
+  assert.equal(step(),0);
+  const squad=j=>s[membersAt+2*j];
+  for(const group of groups) {
+    const id=squad(group[0]);
+    assert.ok(id>0);
+    const q=squadsAt+(id-1)*squadStride;
+    for(const j of group) {
+      assert.equal(squad(j),id);
+      assert.equal(s[q+s[membersAt+2*j+1]],j+1);
+    }
+  }
+  assert.notEqual(squad(groups[0][0]),squad(groups[1][0]));
+  for(let j=0;j<s[32];j++) if(s[header+j*stride+5]!==0) assert.equal(squad(j),0);
+  const q=squadsAt+(squad(groups[0][0])-1)*squadStride;
+  const leader=s[q+5]-1;
+  assert.ok(groups[0].includes(leader));
+  s[header+leader*stride+10]=100;
+  step();
+  step();
+  assert.notEqual(s[q+5]-1,leader);
+  assert.ok(groups[0].includes(s[q+5]-1));
+});
+
+test('squad members close gaps while advancing and leave room for each other', () => {
+  const {state:s,step}=deploy(army(2),army(1),9,[0,0],{city:true});
+  s.set([-340,-50],header);
+  s.set([-340,50],header+stride);
+  for(let n=0;n<100;n++) assert.equal(step(),0);
+  const gap=Math.hypot(s[header]-s[header+stride],s[header+1]-s[header+stride+1]);
+  assert.ok(gap>=18 && gap<70,`Gap after advancing was ${gap}`);
+  assert.ok(s[header]>-340 && s[header+stride]>-340);
+});
+
+test('a squad screens a street crossing with one temporary smoke cloud', () => {
+  const {state:s,step,reset}=deploy(army(3),platoon(8),11,[0,0],{city:true});
+  const enemy=header+3*stride;
+  for(let j=0;j<3;j++) s.set([-74,22*(j-1)],header+j*stride);
+  s.set([135,0],enemy);
+  s[enemy+6]=1000;
+  for(let n=0;n<60 && !s[1];n++) assert.equal(step(),0);
+  assert.equal(s[1],1);
+  const launch=s[26];
+  assert.equal(s[smokeAt],launch);
+  assert.equal(s[smokeAt+5],0);
+  assert.equal(s[4],1);
+  const [x,y]=s.subarray(smokeAt+3,smokeAt+5);
+  // At the central junction the landing point must lie on a street axis.
+  assert.ok(Math.min(Math.abs(.8660254*x+.5*y),Math.abs(.8660254*y-.5*x))<.01);
+  while(s[26]<launch+34) assert.equal(step(),0);
+  assert.equal(s[smokeAt+5],43);
+  assert.equal(s[enemy+7],-1);
+  while(s[26]<launch+108) assert.equal(step(),0);
+  assert.ok([0,1,2].filter(j=>s[header+j*stride]>-30).length>=2);
+  while(s[26]<launch+139) assert.equal(step(),0);
+  assert.equal(s[smokeAt+5],0);
+  assert.equal(s[1],1);
+  assert.equal(s[4],0);
+  assert.equal(reset(),0);
+  assert.deepEqual([...s.slice(0,5)],[0,0,0,0,0]);
+  assert.ok(s.subarray(membersAt).every(v=>v===0));
+});
+
+test('smoke blocks direct fire from either side but permits indirect and close fire', () => {
+  function exchange(kind,distance,offset) {
+    const {state:s,step}=deploy(platoon(kind),platoon(3),1,[0,0],{city:true});
+    s.set([-distance/2,0],blueSlot);
+    s.set([distance/2,0],redSlot);
+    s[26]=40;
+    s[1]=s[4]=1;
+    s.set([1,-65,0,0,offset,43,1],smokeAt);
+    s[blueSlot+6]=s[redSlot+6]=0;
+    step();
+    return s;
+  }
+  const screened=exchange(3,120,0);
+  assert.equal(screened[44],0);
+  assert.equal(screened[blueSlot+7],-1);
+  assert.equal(screened[redSlot+7],-1);
+  assert.equal(exchange(3,120,65)[44],2);
+  assert.equal(exchange(3,35,0)[44],2);
+  assert.equal(exchange(18,120,0)[56],1);
+});
+
+test('an occupied window draws a delayed grenade before the squad storms the house', () => {
+  const {state:s,step,reset}=deploy(platoon(3,3,3),platoon(3,3),7,[0,0],{city:true,structures:[house(50,0)]});
+  const defender=header+3*stride;
+  for(let j=0;j<3;j++) s.set([-25,22*(j-1)],header+j*stride);
+  s.set([50,0],defender);
+  s.set([475,0],defender+stride);
+  // Isolate the grenade from ordinary rifle damage and keep one enemy
+  // outside the building so the simulation can continue after the blast.
+  for(let j=0;j<5;j++) s[header+j*stride+6]=1000;
+  for(let n=0;n<40 && !s[2];n++) assert.equal(step(),0);
+  assert.equal(s[2],1);
+  const q=squadsAt+(s[membersAt]-1)*squadStride, launch=s[26];
+  assert.equal(s[q+11],1);
+  assert.equal(s[q+12],launch);
+  assert.equal(s[q+15],s[shelterAt+3*4+1]);
+  const thrower=s[q+16]-1;
+  assert.ok(thrower>=0 && thrower<3);
+  s[header+thrower*stride+10]=100;
+  while(s[26]<launch+25) {
+    assert.equal(step(),0);
+    assert.equal(s[3],0);
+    for(let j=0;j<3;j++) assert.ok(Math.hypot(s[header+j*stride]-50,s[header+j*stride+1])>=34);
+  }
+  assert.equal(s[defender+2],s[defender+3]);
+  assert.equal(step(),0);
+  assert.equal(s[3],1);
+  assert.equal(s[q+22],s[26]);
+  assert.ok(s[defender+2]<s[defender+3]);
+  assert.equal(s[defender+stride+2],s[defender+stride+3]);
+  assert.ok(s[structuresAt+5]>0);
+  for(let n=0;n<120 && s[structuresAt+9]!==1;n++) assert.equal(step(),0);
+  assert.equal(s[structuresAt+9],1);
+  assert.equal(s[2],1);
+  assert.equal(s[3],1);
+  assert.equal(reset(),0);
+  assert.ok(s.subarray(membersAt).every(v=>v===0));
+});
+
+test('two squads avoid duplicate throws and a defender who leaves the room escapes', () => {
+  const {state:s,step}=deploy(army(10),platoon(3),9,[0,0],{city:true,structures:[house(50,0)]});
+  for(let j=0;j<10;j++) s.set([-20-15*(j%2),16*(Math.floor(j/2)-2)],header+j*stride);
+  const defender=header+10*stride;
+  s.set([50,0],defender);
+  s[defender+6]=1000;
+  assert.equal(step(),0);
+  assert.equal(s[0],2);
+  assert.equal(s[2],1);
+  for(let t=0;t<10;t++) step();
+  s.set([290,0],defender);
+  while(s[26]<27) assert.equal(step(),0);
+  assert.equal(s[2],1);
+  assert.equal(s[3],1);
+  assert.equal(s[defender+2],s[defender+3]);
+});
+
+test('squads do not grenade rubble, vacant houses or buildings outside Ashwick', () => {
+  for(const [city,plot,x] of [[true,rubble,50],[true,house,230],[false,house,50]]) {
+    const {state:s,step}=deploy(army(3),platoon(3),7,[0,0],{city,structures:[plot(50,0)]});
+    for(let j=0;j<3;j++) s.set([-25,22*(j-1)],header+j*stride);
+    s.set([x,0],header+3*stride);
+    for(let n=0;n<20;n++) assert.equal(step(),0);
+    assert.equal(s[2],0);
+    if(!city) assert.deepEqual([...s.slice(0,4)],[0,0,0,0]);
   }
 });
 

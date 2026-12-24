@@ -46,7 +46,7 @@ const Troops = (() => {
   const ARM=1, LEG=2, HEAD=4;
   const colors=new Uint32Array(size*size), depths=new Float32Array(size*size);
   const normals=new Int8Array(size*size);
-  function render(team, kind, gait, attack, view, wound, crawling, detached=0, cowering=false, dead=false, flight=-1) {
+  function render(team, kind, gait, attack, view, wound, crawling, detached=0, cowering=false, dead=false, flight=-1, toss=0) {
     // Reuse the rasterizer's full-size scratch buffers for every pose.
     colors.fill(0);
     depths.fill(-Infinity);
@@ -218,6 +218,21 @@ const Troops = (() => {
       }
     }
 
+    // The throwing hand opens above the shoulder, follows through and
+    // folds back towards the belt. The other hand carries the weapon.
+    function release() {
+      oy=0;
+      const shoulder=1.08-.54*(toss-1);
+      const elbow=shoulder+.22+.82*Math.max(0,toss-3);
+      let x=1,z=10;
+      for(let n=0;n<6;n++) {
+        const angle=n<3?shoulder:elbow;
+        x+=1.68*Math.cos(angle);
+        z+=1.68*Math.sin(angle);
+        box(x-1.5,-7,z-1.5,3,3,3,n<3?cloth:n<5?'leather':'skin');
+      }
+    }
+
     function bow() {
       // Quiver with three fletched shafts, and the bow in the near hand.
       box(-6.8,-3,6,3,4.5,8,'leather');
@@ -225,7 +240,7 @@ const Troops = (() => {
         box(-7,-3+n*1.5,12,1,1,5+n%2,'oak');
         box(-7.5,-3+n*1.5,16+n%2,1.5,1,2,'bright');
       }
-      if (lostArm) oy=7;
+      if (lostArm || toss) oy=7;
       box(1,-5,7,4,2,2,'leather');
       box(4,-4.5,8,7,2.5,2,'skin');
       for (let h=-7;h<=7;h++) {
@@ -240,7 +255,7 @@ const Troops = (() => {
     }
 
     function arbalest() {
-      if (lostArm) oy=7;
+      if (lostArm || toss) oy=7;
       box(1,-5,7,4,2.5,2.3,'leather');
       box(4,-4,8,5,2,2,'muzzle');
       box(3,-4,9,11,3,2,'oak');
@@ -260,7 +275,7 @@ const Troops = (() => {
       box(-6.5,-4,5,3.5,8,7,trim);
       box(-7,-4.2,10,3,8.4,2,cloth);
       box(-7,-4.6,12,3,9.2,2.6,'muzzle');
-      if (lostArm) oy=7;
+      if (lostArm || toss) oy=7;
       box(-2,-5.7,6,5,3,5,cloth);
       box(3,-5,8,5,2,2,'muzzle');
       // Lower from a diagonal carry to the aim line. The longer barrel,
@@ -304,6 +319,11 @@ const Troops = (() => {
       }
       if (lostArm) return;
       // Trench shield with a steel rim and the unit's chevron.
+      if(toss) {
+        box(-6,-4,3,2,8,10,'steel');
+        box(-6.3,-3,4,1,6,8,cloth);
+        return;
+      }
       ox-=.8;
       box(-1,-5,7,4,2,3,'steel');
       box(-3,-6,4,10,1.6,9,'steel');
@@ -318,7 +338,7 @@ const Troops = (() => {
       // A heavy mantle, fighting knife and a caged oil torch held high.
       box(-5,-4,2,3,8,9,trim);
       box(-5.5,-4.5,9,7,9,3,cloth);
-      if (!lostArm) {
+      if (!lostArm && !toss) {
         box(0,-5,7,6,3,3,'leather');
         box(5,-5,6,2,3,4,'black');
         if (attack) box(7,-4.5,8,9,1.5,2,'iron');
@@ -669,7 +689,7 @@ const Troops = (() => {
     else if (detached) detachedPart();
     else if (crawling) prone();
     else if (cowering) duck();
-    else if (kind>=6 && kind<=16 && kind!==12 && !(mage && wound)) {
+    else if (kind>=6 && kind<=16 && kind!==12 && !(mage && (wound || toss))) {
       drawSpecial({kind,box,gait,attack,view,cloth,trim,bob,stride});
     } else {
       uniform();
@@ -681,13 +701,14 @@ const Troops = (() => {
         box(8,2,2,2,2,17,'oak');
         box(7,1,18,4,4,2,'brass');
         box(7,1,20,4,4,4,kind===9?'ember':'aether');
-        if (!lostArm) box(1,-5,7,5,2.5,3,'brass');
+        if (!lostArm && !toss) box(1,-5,7,5,2.5,3,'brass');
       } else if (kind===12) torchbearer();
       else if (kind>=17) support();
       else if (archer) bow();
       else if (crossbow) arbalest();
       else if (gunner) rifle();
       else guard();
+      if(toss) release();
     }
 
     // Allow one pixel for the inked outline around the visible faces.
@@ -725,12 +746,18 @@ const Troops = (() => {
     return image;
   }
 
-  function pose(team, kind, gait=0, attack=false, view=0, wound=0, crawling=false, cowering=false) {
+  function pose(team, kind, gait=0, attack=false, view=0, wound=0, crawling=false, cowering=false, throwAge=-1) {
     if (kind===7 || kind===8 || kind===10 || kind===11 || (kind>=13 && kind<=16)) {
       wound=0;
       crawling=cowering=false;
     }
     if (wound&HEAD) gait=0;
+    let toss=0;
+    if(throwAge>=0 && throwAge<10 && !crawling && !(wound&(ARM|HEAD))) {
+      toss=1+Math.floor(throwAge/2);
+      gait=0;
+      cowering=attack=false;
+    }
     if (crawling || (wound&HEAD)) cowering=false;
     if (cowering) gait=0;
     if (crawling || cowering || (wound&HEAD)) attack=false;
@@ -738,11 +765,11 @@ const Troops = (() => {
     // burrowers and prone head movements use the full four-frame cycle.
     if(gait===4 && !crawling && kind!==8 && kind!==14 && kind!==15 && kind!==17) gait=2;
     const key=team | (kind<<1) | (gait<<6) | (attack<<9) | ((view+1)<<10) |
-      (wound<<12) | (crawling<<15) | (cowering<<16);
+      (wound<<12) | (crawling<<15) | (cowering<<16) | (toss<<17);
     let image=poses.get(key);
     if(!image) {
       if(poses.size>=1536) poses.delete(poses.keys().next().value);
-      image=render(team,kind,gait,attack,view,wound,crawling,0,cowering);
+      image=render(team,kind,gait,attack,view,wound,crawling,0,cowering,false,-1,toss);
       poses.set(key,image);
     }
     return image;

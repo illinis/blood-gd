@@ -1,0 +1,104 @@
+namespace skirmish
+
+// Each canister stores its launch tick, origin, landing point, current
+// cloud radius, thrower, source building and window. An airborne grenade
+// reserves its crossing immediately but cannot obscure a shot yet.
+priv fn smoke_slot(n: u64) -> u64 { 108538 + n * 10 }
+
+priv fn smoke_tick(mut s: [f32]) {
+    if s[4] == 0.0 { return }
+    for n in 0..32u64 {
+        let m = smoke_slot(n)
+        if s[m] == 0.0 { continue }
+        let age = s[26] - s[m]
+        if age >= 138.0 {
+            s[m] = 0.0
+            s[m + 5] = 0.0
+            s[4] -= 1.0
+            continue
+        }
+        let spread = std.f32.clamp((age - 14.0f32) / 20.0f32, 0.0f32, 1.0f32)
+        let fade = std.f32.min(1.0f32, (138.0f32 - age) / 30.0f32)
+        s[m + 5] = 43.0f32 * spread * fade
+    }
+}
+
+// Test the closest point on the sight line, including either endpoint.
+// Neither side can see through the cloud, even from inside it.
+priv fn obscured(s: [f32], i: u64, target: u64) -> bool {
+    if s[4] == 0.0 { return false }
+    let dx = s[target] - s[i]
+    let dy = s[target + 1] - s[i + 1]
+    let inv = 1.0f32 / std.f32.max(1.0f32, dx * dx + dy * dy)
+    for n in 0..32u64 {
+        let m = smoke_slot(n)
+        let r = s[m + 5]
+        if r <= 0.0 { continue }
+        let x = s[m + 3] - s[i]
+        let y = s[m + 4] - s[i + 1]
+        let t = std.f32.clamp((x * dx + y * dy) * inv, 0.0f32, 1.0f32)
+        let u = x - t * dx
+        let v = y - t * dy
+        if u * u + v * v < r * r { return true }
+    }
+    false
+}
+
+// Distance along the route to the next street centre. Reject routes
+// running along a road, or soldiers already halfway across it.
+priv fn crossing(at: f32, direction: f32, interval: f32) -> f32 {
+    if std.f32.abs(direction) < 0.43 { return 1000.0f32 }
+    let road = std.f32.floor(at / interval + 0.5f32) * interval
+    let ahead = (road - at) / direction
+    if ahead < 24.0 || std.f32.abs(road - at) < 17.0 { 1000.0f32 } else { ahead }
+}
+
+priv fn street_smoke(mut s: [f32], q: u64, j: u64, tx: f32, ty: f32, blocks: [u32]) {
+    let i = slot(j)
+    if s[i + 2] <= 0.0 || s[i + 16] != 0.0 || s[26] < s[brain(j) + 1] ||
+        (s[i + 13].to_u32() & 1u32) != 0 || in_flight(s, j) { return }
+    let x = s[i]
+    let y = s[i + 1]
+    let dx = tx - x
+    let dy = ty - y
+    let d2 = dx * dx + dy * dy
+    if d2 < 2025.0 || d2 > 90000.0 { return }
+    let distance = std.f32.sqrt(d2)
+    // Inverse of Ashwick.world, in the same grid as streets.js.
+    let u = crossing(0.8660254f32 * x + 0.5f32 * y,
+        (0.8660254f32 * dx + 0.5f32 * dy) / distance, 280.0f32)
+    let v = crossing(0.8660254f32 * y - 0.5f32 * x,
+        (0.8660254f32 * dy - 0.5f32 * dx) / distance, 238.0f32)
+    let ahead = std.f32.min(u, v)
+    if ahead > 68.0 || ahead + 12.0f32 > distance { return }
+    let cx = x + dx * ahead / distance
+    let cy = y + dy * ahead / distance
+    // Adjacent squads can share a screen. Keep their canisters for the
+    // next exposed crossing instead of blanketing the same intersection.
+    let free = 0u64
+    for n in 0..32u64 {
+        let m = smoke_slot(n)
+        if s[m] == 0.0 {
+            if free == 0 { free = m }
+        } else {
+            let a = cx - s[m + 3]
+            let b = cy - s[m + 4]
+            if a * a + b * b < 11025.0 { return }
+        }
+    }
+    if free == 0 { return }
+    s[free + 3] = cx
+    s[free + 4] = cy
+    if screened(s, blocks, i, free + 3) { return }
+    s[free] = s[26]
+    s[free + 1] = x
+    s[free + 2] = y
+    s[free + 5] = 0.0
+    s[free + 6] = (j + 1).to_f32()
+    s[free + 7] = if s[i + 14] == 3.0 { s[post(j)] } else { 0.0f32 }
+    s[free + 8] = if s[free + 7] > 0.0 { s[post(j) + 1] } else { 0.0f32 }
+    s[q + 9] = ((free - smoke_slot(0)) / 10 + 1).to_f32()
+    s[q + 10] = s[26]
+    s[1] += 1.0
+    s[4] += 1.0
+}

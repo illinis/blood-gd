@@ -77,6 +77,7 @@ priv fn street_step(s: [f32], blocks: [u32], j: u64, mut motion: [f32]) {
                 let dot = u * vx + v * vy
                 if dot >= 0.0 { continue }
                 if s[p + 9] != 0.0 && s[p + 9] != s[i + 4] + 1.0f32 { continue }
+                if s[i + 16] == 0.0 && storming(s, j, n + 1) { continue }
                 if s[i + 16] != 2.0 && usable(s[i + 5].to_u64(), true) && admits(s, p, s[i + 4]) { continue }
                 // Use the target to pick a side consistently even if a
                 // nearby ally momentarily pushes in the other direction.

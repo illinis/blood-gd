@@ -157,13 +157,18 @@ const Scenery = (() => {
     return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-14)];
   }
 
-  function windowAt(a) {
-    if(!a.shelter || state[a.shelter]!==3 || state[a.shelter+5]<=0) return null;
-    const obj=active[(a.shelter-structuresAt)/structureStride];
+  // Project a particular opening even after the occupant ducks or leaves.
+  function aperture(p,n,dx=0,dy=0) {
+    const obj=active[(p-structuresAt)/structureStride];
     if(!obj) return null;
     const [x,y]=screenAt(obj.x,obj.y);
-    const [u,v]=windowCenter(obj,a.window,portrait);
-    return [Math.round(x)+u+8*a.dir,Math.round(y)+v+2];
+    const [u,v]=windowCenter(obj,n,portrait);
+    return [Math.round(x)+u+dx,Math.round(y)+v+dy];
+  }
+
+  function windowAt(a) {
+    if(!a.shelter || state[a.shelter]!==3 || state[a.shelter+5]<=0) return null;
+    return aperture(a.shelter,a.window,8*a.dir,2);
   }
 
   // Intersect a screen column with the footprint on each street axis,
@@ -776,7 +781,8 @@ const Scenery = (() => {
       const [u,v]=windowCenter(obj,a.window,portrait);
       const age=tick-state[a.i+8];
       const recoil=!reduceMotion && age>=0 && age<3 ? 1 : 0;
-      const duck=a.cowering || tick-state[a.i+9]<5;
+      const throwing=a.throwAge>=0 && a.throwAge<10 && !(a.wound&1);
+      const duck=!throwing && (a.cowering || tick-state[a.i+9]<5);
       const color=insignia[a.side];
       const block=(x,y,w,h,c)=>{ g.fillStyle=c; g.fillRect(x,y,w,h); };
       g.save();
@@ -792,7 +798,12 @@ const Scenery = (() => {
       block(-3,-5,6,3,color[1]);
       block(-2,-5,4,1,color[2]);
       block(-4,-3,8,1,'#242526');
-      if(!duck && (a.kind===6 || a.kind===9)) {
+      if(throwing) {
+        const lift=Math.round(5-a.throwAge*.82);
+        block(1,-1,5,3,color[1]);
+        block(4,-lift-1,3,lift+3,'#473326');
+        block(5,-lift-2,3,3,'#e3bd91');
+      } else if(!duck && (a.kind===6 || a.kind===9)) {
         block(0,1,8,2,'#644739');
         block(6,0,4,4,a.kind===6?'#84e5ff':'#ff9a42');
         block(7,1,2,2,'#fff6c5');
@@ -973,5 +984,5 @@ const Scenery = (() => {
     }
     ctx.restore();
   }
-  return {prepare,eligible,pick,windowAt,draw,lights};
+  return {prepare,eligible,pick,windowAt,aperture,draw,lights};
 })();

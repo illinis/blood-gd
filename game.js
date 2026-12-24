@@ -30,7 +30,9 @@ const sides = ['Blue','Red'];
 // followed by fieldworks, terrain, mortar flights and per-unit AI state.
 const countsAt=60, header=100, stride=24, worksAt=24100, minesAt=24136;
 const shellsAt=63538, behaviorAt=67538, structuresAt=73538, structureStride=10;
-const postsAt=74538, impulseAt=78538, lengthInFloats=82538;
+const postsAt=74538, impulseAt=78538, membersAt=82538;
+const squadsAt=84538, squadStride=24, smokeAt=108538, smokeStride=10, smokeSlots=32;
+const lengthInFloats=smokeAt+smokeStride*smokeSlots;
 const orders=['No command','Advance','Flank','Rally'];
 const slot = j => header+j*stride;
 const rate = 30;
@@ -87,7 +89,8 @@ function deploy() {
   for (let j=0;j<state[25];j++) {
     const i=slot(j), side=state[i+4], kind=state[i+5];
     const key=kind+'-'+numbers[side*kindsPerArmy+kind]++;
-    actors.push({i,brain:behaviorAt+6*j,post:postsAt+4*j,impulse:impulseAt+4*j,side,kind,key,x:state[i],y:state[i+1],
+    actors.push({j,i,brain:behaviorAt+6*j,post:postsAt+4*j,impulse:impulseAt+4*j,side,kind,key,x:state[i],y:state[i+1],
+      squad:0,throwAge:-1,
       dir:side?-1:1,view:0,moving:false,cowering:false,wound:0,status:0});
   }
   restorePositions();
@@ -179,8 +182,35 @@ function finish(result) {
   const report=[];
   if(state[33]) report.push('Lost to sand   '+state[40]+' blue · '+state[41]+' red');
   if(state[58] || state[57]) report.push('Shell impacts '+state[58]+' · Mines triggered '+state[57]);
+  if(state[1] || state[2]) report.push('Smoke screens '+state[1]+' · Window grenades '+state[2]);
   $('#losses').textContent=report.join('\n');
   [330,415,494,660].forEach((hz,i)=>tone(hz,.45,.06,'triangle',i*.11));
+}
+
+// A throw uses its own animation clock, so it never produces a rifle
+// tracer or overwrites a projectile that was already in flight.
+function squadPose(a,tick) {
+  const q=a.squad, id=a.j+1;
+  a.throwAge=-1;
+  if(a.status!==0 || airborne(a,tick)) return;
+  const frag=state[q+12], smoke=state[q+10];
+  let target=0;
+  if(frag && tick-frag<=10 && state[q+16]===id) {
+    a.throwAge=tick-frag;
+    target=structuresAt+(state[q+11]-1)*structureStride+1;
+  } else if(smoke && tick-smoke<=10) {
+    const m=smokeAt+(state[q+9]-1)*smokeStride;
+    if(state[m+6]===id) {
+      a.throwAge=tick-smoke;
+      target=m+3;
+    }
+  }
+  if(target) {
+    a.cowering=false;
+    a.dx=state[target]-a.x;
+    a.dy=state[target+1]-a.y;
+  } else if(!a.moving && tick-state[a.i+8]>6 && ((frag && tick-frag<26) ||
+    (smoke && tick-smoke<19+4*state[membersAt+2*a.j+1]))) a.cowering=true;
 }
 
 function step() {
@@ -189,6 +219,8 @@ function step() {
   let hit=false, shot=false;
   for (const actor of actors) {
     const {i,kind}=actor, x=state[i], y=state[i+1];
+    if(tick===1 && state[membersAt+2*actor.j])
+      actor.squad=squadsAt+(state[membersAt+2*actor.j]-1)*squadStride;
     readShelter(actor);
     const dx=x-actor.x,dy=y-actor.y;
     actor.moving=Math.abs(dx)+Math.abs(dy)>.14;
@@ -221,6 +253,7 @@ function step() {
       actor.dx=(actor.side?-1:1)*(actor.status?-10:10);
       actor.dy=0;
     }
+    if(actor.squad) squadPose(actor,tick);
   }
   Front.step(tick);
   if (hit && tick%2===0) {
@@ -380,6 +413,25 @@ function projectActors(width,height,fxTick) {
   return sorted;
 }
 
+// Only show the rest of a squad while following one of its soldiers.
+function markSquad(tracked) {
+  const q=tracked.squad;
+  if(!q) return;
+  for(let n=0;n<5 && state[q+n];n++) {
+    const a=actors[state[q+n]-1];
+    if(a===tracked || state[a.i+2]<=0) continue;
+    const x=a.sx, y=a.sy-(a.muzzle?20:a.status===2?16:a.kind===12?34:27);
+    const lead=state[q+5]===a.j+1;
+    for(let k=0;k<=(lead?1:0);k++) {
+      ctx.fillStyle='#15181d';
+      ctx.fillRect(x-4,y-k*4,9,4);
+      ctx.fillStyle=a.side?'#ff9a75':'#94d9ff';
+      ctx.fillRect(x-3,y+1-k*4,7,1);
+      ctx.fillRect(x-1,y+2-k*4,3,1);
+    }
+  }
+}
+
 function draw() {
   const tick=state[26];
   // Settle the last volley while leaving the simulation and all casualties frozen.
@@ -393,6 +445,7 @@ function draw() {
   const {width,height}=canvas;
   const live=projectActors(width,height,fxTick);
   Ordnance.ground(ctx,fxTick);
+  if(state[55]) SquadFX.ground(ctx,fxTick);
   Cover.draw(ctx,state,screenAt,ghost?.type===3?null:ghost);
   if(state[33] || snow || state[55]) Scenery.draw(ctx,state,snow,portrait,fxTick,live);
   if(ghost?.type===3) drawMinePreview(ghost);
@@ -428,7 +481,7 @@ function draw() {
     const crawling=a.status===2, attacking=swing<7 && a.status===0;
     const gait=a.moving && phase!=='finished'?1+Math.floor((tick+i)/(crawling?6:a.status===1?2:4))%4:0;
     const bob=!gait && !crawling && Math.sin(clock*2+i*.37)>.56 ? 1:0;
-    const sprite=Troops.pose(side,kind,gait,attacking,view,a.wound,crawling,a.cowering);
+    const sprite=Troops.pose(side,kind,gait,attacking,view,a.wound,crawling,a.cowering,a.throwAge);
     const jump=attacking && lunges.has(kind) ? Math.round(Math.sin(swing*.5)*3):0;
     // Fade a foreground model only where it would hide the tracked soldier.
     if(tracked && a!==tracked && y>=tracked.sy && y-tracked.sy<20 && Math.abs(x-tracked.sx)<16) ctx.globalAlpha=.36;
@@ -457,8 +510,10 @@ function draw() {
   }
   Lighting.glow(ctx);
   drawAirborne(fxTick);
+  if(state[55]) SquadFX.draw(ctx,fxTick);
   if(Camera.target) {
     const a=Camera.target, x=a.sx;
+    markSquad(a);
     const h=a.sy-(a.status===2?15:largeUnit(a.kind) || a.kind===12?34:27);
     drawCondition(a,h-1);
     ctx.fillStyle='#21171c'; ctx.fillRect(x-7,h,14,3);

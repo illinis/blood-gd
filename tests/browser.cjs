@@ -121,8 +121,48 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   await page.setViewportSize({width:1366,height:768});
   await page.waitForFunction(()=>!portrait);
   await click('#reset');
+  // Play a short action on the actual city map. This checks the shared
+  // offsets, window projection and throw sprites in the offline bundle.
+  const assault = await page.evaluate(()=>{
+    roster.fill(0);
+    roster[0]=1;
+    roster[3]=4;
+    roster[23]=3;
+    const random=Math.random;
+    Math.random=()=>16/65535;
+    try { deploy(); } finally { Math.random=random; }
+    [[-57,-13],[-78,-23],[-103,-37],[-74,3],[-92,-4],[95,-17],[118,-9],[435,-60]]
+      .forEach(([x,y],j)=>coord(actors[j],x,y));
+    previewShelters();
+    const house=actors[5].shelter;
+    setPhase('paused');
+    Camera.fit();
+    let cloud=false, toss=false, flash=false, entered=false;
+    for(let t=0;t<270 && phase==='paused';t++) {
+      step();
+      const q=actors[0].squad;
+      if(!q) break;
+      if(!(t%4)) draw();
+      cloud ||= state[smokeAt+5]>35;
+      if(state[q+12] && state[26]-state[q+12]===4) {
+        const window=Scenery.aperture(house,state[q+15]);
+        toss=window.every(Number.isFinite) && actors[state[q+16]-1].throwAge===4;
+        draw();
+      }
+      if(state[q+22]===state[26]) {
+        flash=true;
+        draw();
+      }
+      entered ||= flash && actors.some(a=>a.squad===q && a.shelter===house && a.muzzle);
+    }
+    return {cloud,toss,flash,entered};
+  });
+  assert.deepEqual(assault,{cloud:true,toss:true,flash:true,entered:true});
+  await click('#reset');
+  await click('#reset');
   await chooseMap('desert');
   assert.equal(await page.evaluate(()=>state[55]),0);
+  assert.ok(await page.evaluate(()=>!state[0] && !state[4] && actors.every(a=>!a.squad)));
   assert.equal(await trenches(),0);
   assert.deepEqual(await page.evaluate(()=>[state[minesAt+2],state[minesAt+6]]),[1,2]);
   await click('#works');

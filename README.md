@@ -25,6 +25,15 @@ Ashwick starts with 66 intact buildings and 20 ruined lots. Broad avenues and tr
 
 Ranged troops move from house to house, pausing to check the next street. They hold a window while they have a clear shot. Intervening buildings block direct fire, so troops move up through side streets or take another position. Mortar crews can fire over the roofs.
 
+**Squads form automatically when the battle starts.** Place two to five foot soldiers close together to encourage them to advance as a group. Guards, torchbearers, riflemen, archers and mages share a destination, close gaps on the march and take over when their leader falls or panics. Isolated soldiers, support units, cavalry, beasts and machines keep their individual behavior. Follow a soldier to see small markers over squadmates. A double marker identifies the acting leader.
+
+Each squad carries one smoke grenade and one grenade for a defended building. At least two soldiers must still be fit to start a throw. These decisions are automatic and specific to Ashwick.
+
+- **Street crossings.** The leader looks for an exposed road on the way to an enemy. The front of the squad pauses for the smoke to build, then the others cross in succession. The cloud expands and thins over about four seconds. It blocks direct fire in both directions, except at close quarters. Mortars can still fire over the screen.
+- **Window assaults.** Watch for a grenade arcing into an occupied window. Defenders duck, then the blast hits whoever is still inside. The targeted window takes the most damage. The assault team moves in after the explosion, even if the thrower fell. A change of pennant shows the new occupants.
+
+To try a small encounter, put a few riflemen and a guard on one side of the central tram crossing and station enemy riflemen in the house across the street. Start at 1× speed and follow the guard.
+
 ### Buildings, trees and rubble
 
 On Ashwick, Dustfall and Frostline, troops look for nearby firing positions on their own. Panicked soldiers can shelter on the way back to their lines.
@@ -102,6 +111,7 @@ Run `node benchmarks/battle.cjs` with the same browser setup to measure all four
 - [command.blood](src/command.blood) distributes torches and selects orders. [ordnance.blood](src/ordnance.blood) resolves timed shell impacts, mines, blast damage and displacement. [ordnance.js](ordnance.js) draws their flight, smoke, flashes and scorch marks.
 - [shelter.blood](src/shelter.blood) assigns windows, reserves nearby cover and resolves damage to buildings and trees. Deployment previews and battle ticks use the same occupancy rules.
 - [urban.blood](src/urban.blood) checks firing lanes and steers troops around intact walls. [ashwick.js](ashwick.js) lays out the city blocks and [streets.js](streets.js) paints the roads and alleys on the same grid.
+- [squads.blood](src/squads.blood) forms squads, coordinates their movement and resolves grenades inside buildings. [smoke.blood](src/smoke.blood) finds street crossings and checks sight lines against expanding smoke. [squad-fx.js](squad-fx.js) draws the throws, clouds and window blasts.
 - [terrain.js](terrain.js) shades the same grid that troops move across. [cover.js](cover.js) draws fortifications, [battlefield.js](battlefield.js) handles placement and time of day, and [aftermath.js](aftermath.js) keeps fallen troops and blood anchored to the shifting ground.
 - [front.js](front.js) draws snow, rutted roads, shell holes and vehicle tracks. [scenery.js](scenery.js) draws buildings, trees, rubble and defenders in windows. The desert, winter and city thumbnails are screenshots of the in-game maps.
 - [build.mjs](build.mjs) compiles the exported Blood function to WebAssembly and embeds the bytes in a classic script for offline loading.
