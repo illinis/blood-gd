@@ -19,7 +19,7 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   const width = () => page.evaluate(() => canvas.width);
   const counts = () => page.evaluate(() => Array.from(state.slice(27,29)));
   const actorPoint = () => page.evaluate(() => {
-    const a = actors.find(a => a.kind === 12 && state[a.i+2] > 0);
+    const a = actors.find(a => a.kind === 12 && !a.occluded && state[a.i+2] > 0);
     return [a.sx*innerWidth/canvas.width,(a.sy-10)*innerHeight/canvas.height];
   });
   async function drag([x,y],dx,dy) {
@@ -68,7 +68,7 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   // Select the front building by its projected roof, then follow the
   // rifleman through a window. A drag to a canopy targets the trunk.
   const shooter = () => page.evaluate(()=>{
-    const a=actors.find(a=>a.side===0 && a.kind===3 && !a.shelter);
+    const a=actors.find(a=>a.side===0 && a.kind===3 && !a.shelter && !a.occluded);
     return [a.sx*innerWidth/canvas.width,(a.sy-10)*innerHeight/canvas.height];
   });
   const post = type => page.evaluate(kind=>{
@@ -87,7 +87,7 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   await page.waitForFunction(()=>state[26]>8);
   await key('Space');
   const windowPoint=await page.evaluate(()=>{
-    const a=actors.find(a=>a.side===0 && a.muzzle);
+    const a=actors.find(a=>a.side===0 && a.muzzle && !a.occluded);
     return [a.sx*innerWidth/canvas.width,(a.sy-10)*innerHeight/canvas.height];
   });
   await page.mouse.click(...windowPoint);
@@ -131,13 +131,15 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
     const random=Math.random;
     Math.random=()=>16/65535;
     try { deploy(); } finally { Math.random=random; }
-    [[-57,-13],[-78,-23],[-103,-37],[-74,3],[-92,-4],[95,-17],[118,-9],[435,-60]]
+    [[-57,-13],[-78,-23],[-103,-37],[-74,3],[-92,-4],[95,-17],[375,-9],[435,-60]]
       .forEach(([x,y],j)=>coord(actors[j],x,y));
+    // Isolate smoke, grenades and movement from gunfire during the assault.
+    for(const a of actors) state[a.i+6]=1000;
     previewShelters();
     const house=actors[5].shelter;
     setPhase('paused');
     Camera.fit();
-    let cloud=false, toss=false, flash=false, entered=false;
+    let cloud=false, toss=false, flash=false, entered=false, climbed=false;
     for(let t=0;t<270 && phase==='paused';t++) {
       step();
       const q=actors[0].squad;
@@ -153,11 +155,16 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
         flash=true;
         draw();
       }
-      entered ||= flash && actors.some(a=>a.squad===q && a.shelter===house && a.muzzle);
+      if(flash && !(t%4)) for(const a of actors) {
+        if(a.squad!==q || a.shelter!==house) continue;
+        const floor=quartersAt+4*a.j;
+        entered ||= state[floor+1]===1 && a.occluded;
+        climbed ||= state[floor]===2 && !state[floor+1] && !!a.muzzle && !a.occluded;
+      }
     }
-    return {cloud,toss,flash,entered};
+    return {cloud,toss,flash,entered,climbed};
   });
-  assert.deepEqual(assault,{cloud:true,toss:true,flash:true,entered:true});
+  assert.deepEqual(assault,{cloud:true,toss:true,flash:true,entered:true,climbed:true});
   await click('#reset');
   await click('#reset');
   await chooseMap('desert');
@@ -171,11 +178,11 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   await click('#clear-works');
   await click('#close-works');
   await click('[aria-label="Edit Blue Infantry"]');
-  const troopCount = page.getByRole('spinbutton',{name:'Blue Torchbearers count'});
+  const troopCount = page.getByRole('spinbutton',{name:'Blue Signalmen count'});
   await troopCount.fill('120');
   await troopCount.press('Enter');
   assert.deepEqual(await counts(),[163,48]);
-  await page.click('[aria-label="Remove Blue Torchbearers"]',{modifiers:['Shift']});
+  await page.click('[aria-label="Remove Blue Signalmen"]',{modifiers:['Shift']});
   assert.deepEqual(await counts(),[153,48]);
   await click('#editor .close');
   for(const side of ['blue','red']) {
@@ -196,8 +203,8 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
       houses.every(p=>!Ashwick.insideWall(p,a.x,a.y)));
   }));
   await chooseMap('desert');
-  await click('[aria-label="Edit Red Machines"]');
-  assert.equal(await page.locator('.variant .add:disabled').count(),4);
+  await click('[aria-label="Edit Red Armour"]');
+  assert.equal(await page.locator('.variant .add:disabled').count(),5);
   await click('#editor .close');
   await click('#start');
   assert.equal(await page.locator('.army:visible, #conditions:visible, .map-tools:visible, h1:visible').count(),0);
@@ -349,7 +356,7 @@ test('clock changes preview in place, follow battle speed and survive a reset to
   assert.deepEqual(errors,[]);
 });
 
-test('a fireball hits an Ashwick facade, removes the garrison and leaves passable ruins', async t => {
+test('a bazooka rocket hits an Ashwick facade, removes the garrison and leaves passable ruins', async t => {
   const browser = await chromium.launch({executablePath:process.env.CHROME_PATH});
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:1152,height:648}});
@@ -362,8 +369,8 @@ test('a fireball hits an Ashwick facade, removes the garrison and leaves passabl
     roster[9]=roster[23]=1;
     state[22]=6;
     deploy();
-    const [mage,defender]=actors;
-    coord(mage,-39,-19);
+    const [gunner,defender]=actors;
+    coord(gunner,-39,-19);
     coord(defender,109,-19);
     previewShelters();
     const house=defender.shelter;
@@ -375,11 +382,11 @@ test('a fireball hits an Ashwick facade, removes the garrison and leaves passabl
     for(let k=0;k<100 && phase==='paused';k++) {
       step();
       draw();
-      if(state[mage.i+11]<0) {
-        const point=impactPoint(mage);
+      if(state[gunner.i+11]<0) {
+        const point=impactPoint(gunner);
         arc=Number.isFinite(point.sx+point.sy) && point.sx<defender.sx;
       }
-      if(state[mage.impact]===state[26]) {
+      if(state[gunner.impact]===state[26]) {
         hp.push(state[house+5]);
         hits++;
       }
@@ -419,9 +426,9 @@ test('organize, place and retain distinct squads on desktop and touch', async t 
   await click('#squads');
   assert.ok(await page.locator('#squad-list button').count()>1);
   await click('#squad-new');
-  for(const type of ['Guard','Rifleman','Medic','Bowman','Tank']) await transfer(type);
+  for(const type of ['Assault soldier','Rifleman','Medic','Marksman','Medium tank']) await transfer(type);
   assert.equal(await page.locator('#squad-roster button:enabled').count(),0);
-  await click('[aria-label="Detach Bowman #1"]');
+  await click('[aria-label="Detach Marksman #1"]');
   await click('[aria-label="Make Rifleman #1 leader"]');
   await page.selectOption('#squad-shape','column');
   const expected=['0/3-0','0/0-0','0/19-0','0/8-0'];
@@ -461,7 +468,7 @@ test('organize, place and retain distinct squads on desktop and touch', async t 
   // Roster insertions change WASM indices. Manual membership, rank and
   // placements still belong to the same people after a rematch.
   await click('[aria-label="Edit Blue Cavalry"]');
-  await click('[aria-label="Add Blue Lancers"]');
+  await click('[aria-label="Add Blue Mounted scouts"]');
   await click('#editor .close');
   for(const map of ['winter','city','desert','meadow']) {
     await chooseMap(map);
@@ -488,4 +495,50 @@ test('organize, place and retain distinct squads on desktop and touch', async t 
   assert.deepEqual(await placed(0),[]);
   assert.deepEqual(await placed(1),[]);
   assert.deepEqual(errors,[]);
+});
+
+test('a solid house hides the followed soldier, lamp and markers until the wall falls', async t => {
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
+  t.after(()=>browser.close());
+  for(const [width,height] of [[1152,648],[390,844]]) {
+    const page=await browser.newPage({viewport:{width,height}});
+    await page.goto(pathToFileURL(path.join(__dirname,'..','index.html')).href);
+    await page.evaluate(()=>document.fonts.ready);
+    const point=await page.evaluate(()=>{
+      roster.fill(0); roster[12]=roster[23]=1;
+      state[22]=-6;
+      deploy();
+      const p=structuresAt;
+      const x=state[p+1],y=state[p+2];
+      const [a,b]=actors;
+      coord(a,x-(portrait?60:0),y+(portrait?17:62));
+      coord(b,240,150);
+      previewShelters();
+      setPhase('paused');
+      Camera.fit(); draw();
+      return [a.sx*innerWidth/canvas.width,(a.sy-10)*innerHeight/canvas.height];
+    });
+    await page.mouse.click(...point);
+    const result=await page.evaluate(()=>{
+      const a=actors[0],p=structuresAt;
+      coord(a,state[p+1]+(portrait?60:0),state[p+2]-(portrait?17:62));
+      Camera.update(0); draw();
+      const followed=Camera.target===a;
+      const hidden=a.occluded && !pick({sx:a.sx,sy:a.sy-10},false).length;
+      // Compare the entire frame to an empty street, with the camera fixed.
+      const pixels=()=>ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      const rear=pixels();
+      canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      const hp=state[a.i+2];
+      state[a.i+2]=0;
+      draw();
+      const empty=pixels();
+      state[a.i+2]=hp;
+      state[p+5]=0; state[p+7]=1; state[26]=40;
+      draw();
+      return {followed,hidden,identical:rear.every((v,i)=>v===empty[i]),visible:!a.occluded};
+    });
+    assert.deepEqual(result,{followed:true,hidden:true,identical:true,visible:true});
+    await page.close();
+  }
 });

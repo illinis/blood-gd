@@ -103,7 +103,7 @@ const Ordnance=(()=>{
     for(let j=0;j<state[25];j++) {
       const kind=state[slot(j)+5];
       if(kind===18) crews.push(j);
-      if(kind===8 || kind===11 || kind===14 || kind===16) vehicles.push(slot(j));
+      if(mechanical(kind)) vehicles.push(slot(j));
     }
   }
 
@@ -363,7 +363,7 @@ const Ordnance=(()=>{
   function wallStrike(g,a,age) {
     const {sx:x,sy}=impactPoint(a), y=sy-10;
     if(!visible(g,x,y,48)) return;
-    const heavy=mechanical(a.kind) || a.kind===6 || a.kind===9;
+    const heavy=cannonKinds.has(a.kind) || a.kind===9;
     const t=age/(heavy?16:7);
     if(t>=1) return;
     g.save();

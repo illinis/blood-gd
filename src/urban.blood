@@ -78,6 +78,7 @@ priv fn wall_turn(s: [f32], j: u64, id: u64, dx: f32, dy: f32, vx: f32, vy: f32)
 // Outside troops slide along the walls. Only an assigned window, a freed
 // room after an assault, or an available refuge during panic allows entry.
 priv fn street_step(mut s: [f32], blocks: [u32], j: u64, mut motion: [f32]) {
+    if s[quarters(j)] > 0.0 { interior_step(mut s, j, mut motion) }
     let vx = motion[2 * j]
     let vy = motion[2 * j + 1]
     if vx == 0.0 && vy == 0.0 { return }

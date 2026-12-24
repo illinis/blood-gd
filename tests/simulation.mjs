@@ -3,7 +3,7 @@ import test from 'node:test';
 import '../battle.js';
 
 const module = new WebAssembly.Module(Buffer.from(globalThis.battleWasm, 'base64'));
-const countsAt = 60, header = 100, stride = 24, capacity = 120858;
+const countsAt = 60, header = 100, stride = 24, capacity = 124858;
 const works = 24100, mine = 24136, sand = 24576, shell = 63538, brain = 67538;
 const structuresAt = 108858, shelterAt = 74538, impulseAt = 78538;
 const impactsAt = structuresAt + 400 * 10;
@@ -77,7 +77,7 @@ function inspect(state) {
 function fight(blue, red, seed, formations, field) {
   const { state, step } = deploy(blue, red, seed, formations, field);
   // Scattered survivors can now spend several days behind separate ridges.
-  const limit = field?.desert ? 360 : 180;
+  const limit = field?.desert ? 420 : 180;
   for (let tick = 1; tick <= limit * hz; tick++) {
     const result = step();
     if (!result && tick % hz !== 0) continue;
@@ -124,7 +124,7 @@ test('armies of 1 through 500 deploy with unique positions and start fighting', 
   }
 });
 
-test('manually positioned guards move from the player-selected coordinates', () => {
+test('manually positioned assault troops move from the player-selected coordinates', () => {
   const {state, step} = deploy(army(1), army(1));
   state.set([-74, 45], header);
   state.set([74, 45], header + stride);
@@ -154,7 +154,7 @@ test('enemy reports resolve ties by roster order even after a flank', () => {
 test('neighboring allied sectors still supply collisions, officers, lights and patients', () => {
   const {state:s, step} = deploy(platoon(0, 0, 12, 17, 19), army(1));
   // The first pair straddles a sector boundary. The support units are
-  // outside collision range but within 80 units of the wounded guard.
+  // outside collision range but within 80 units of the wounded soldier.
   s.set([-85, -35, 30], header);
   s.set([-75, -25], header + stride);
   s.set([-135, 10], header + 2 * stride);
@@ -196,7 +196,7 @@ test('invalid rosters and formation choices are rejected', () => {
   }
 });
 
-test('reset reuses the browser buffer without retaining hits or arrows', () => {
+test('reset reuses the browser buffer without retaining hits or rockets', () => {
   const game = deploy(mixed, mixed, 145, [1, 2]);
   const initial = game.state.slice();
   for (let i = 0; i < 180; i++) game.step();
@@ -219,7 +219,7 @@ test('all twenty classes resolve duels against every opposing class', () => {
   }
 });
 
-test('cavalry and archers can close the distance from either side', () => {
+test('cavalry and marksmen can close the distance from either side', () => {
   fight(army(0, 0, 6), army(0, 9), 42);
   fight(army(0, 9), army(0, 0, 6), 42);
 });
@@ -298,24 +298,24 @@ test('the chosen starting light and day length persist through a rematch on ever
   }
 });
 
-test('a nearby burning torch restores night sight and aim until its carrier falls', () => {
+test('a nearby signal lamp restores night sight and aim until its carrier falls', () => {
   function fire(distance, offset, crawling = false) {
     const blue = army(), red = army();
-    blue[12] = blue[14] = red[8] = 1;
+    blue[12] = blue[14] = red[10] = 1;
     const {state: s, step} = deploy(blue, red);
-    const torch = header, rail = header + stride, tank = header + 2 * stride;
-    s.set([-90, offset], torch);
-    s.set([-90, 0], rail);
+    const lamp = header, destroyer = header + stride, tank = header + 2 * stride;
+    s.set([-90, offset], lamp);
+    s.set([-90, 0], destroyer);
     s.set([-90 + distance, 0], tank);
     if (crawling) {
-      s[torch + 2] = 1;
-      s[torch + 16] = 2;
+      s[lamp + 2] = 1;
+      s[lamp + 16] = 2;
     }
-    s[rail + 6] = 0;
+    s[destroyer + 6] = 0;
     s[26] = 1619;
-    s[29] = 10;  // The same roll misses in darkness and hits in torchlight.
+    s[29] = 10;  // The same roll misses in darkness and hits in lamplight.
     assert.equal(step(), 0);
-    return {light:s[rail + 23], target:s[rail + 7], missed:s[45], damage:s[tank + 3] - s[tank + 2]};
+    return {light:s[destroyer + 23], target:s[destroyer + 7], missed:s[45], damage:s[tank + 3] - s[tank + 2]};
   }
   assert.equal(fire(180, 100).target, -1);
   const lit = fire(180, 24);
@@ -372,7 +372,7 @@ test('advancing troops skirt a deep hollow, slow on a steep climb and keep pace 
   function advance(base, ahead, width) {
     const {state:s, step} = deploy(platoon(0),platoon(0), 24, [0,0], {desert:true,storm:true,hour:12});
     s.set([-30,0],blueSlot);
-    s.set([45,0],redSlot);
+    s.set([115,0],redSlot);
     s.fill(base,sand,sand+161*121);
     for(let y=60-width;y<=60+width;y++) s.fill(ahead,sand+y*161+80,sand+y*161+82);
     step();
@@ -613,7 +613,7 @@ function checkSquad(s,indices) {
   return q;
 }
 
-test('automatic groups separate infantry, cavalry, beasts and machines on each side', () => {
+test('automatic groups separate infantry, cavalry, recon vehicles and armour on each side', () => {
   const roster=platoon(0,3,2,5,7,13,8,11,17,18,19);
   const {state:s,organize}=deploy(roster,roster);
   for(let j=0;j<s[25];j++) {
@@ -835,7 +835,8 @@ test('two squads avoid duplicate throws and a defender who leaves the room escap
   for(let j=0;j<10;j++) s.set([-20-15*(j%2),16*(Math.floor(j/2)-2)],header+j*stride);
   const defender=header+10*stride;
   s.set([50,0],defender);
-  s[defender+6]=1000;
+  // Isolate the grenade from the assault section's automatic fire.
+  for(let j=0;j<=10;j++) s[header+j*stride+6]=1000;
   assert.equal(step(),0);
   assert.equal(s[0],2);
   assert.equal(s[2],1);
@@ -920,7 +921,7 @@ test('a tank can drive through the opening it blasted in a house', () => {
   s.set([-98,0],blueSlot);
   s.set([80,0],redSlot);
   s[brain+7]=1500;
-  for(let n=0;n<100 && !s[structuresAt+7];n++) {
+  for(let n=0;n<150 && !s[structuresAt+7];n++) {
     assert.equal(step(),0);
     assert.ok(!insideHouse(s[blueSlot],s[blueSlot+1]));
   }
@@ -934,10 +935,10 @@ test('a tank can drive through the opening it blasted in a house', () => {
   assert.ok(crossed && s[blueSlot]>=60);
 });
 
-test('opposing guards meet at a corner instead of circling the same block', () => {
+test('mounted scouts meet at a corner instead of circling the same block', () => {
   for(const degrees of [0, 30, 60, 75, 90, 120, 150]) {
     const angle=degrees*Math.PI/180;
-    const {state:s,step}=deploy(platoon(0),platoon(0),12,[0,0],{city:true,structures:[house(0,0)]});
+    const {state:s,step}=deploy(platoon(2),platoon(2),12,[0,0],{city:true,structures:[house(0,0)]});
     for(const [i,k] of [[blueSlot,-200],[redSlot,200]]) s.set([k*Math.cos(angle),k*Math.sin(angle)],i);
     let result=0;
     for(let n=0;n<30*hz && !result;n++) {
@@ -948,11 +949,11 @@ test('opposing guards meet at a corner instead of circling the same block', () =
   }
 });
 
-test('melee troops take the open side of houses that meet the map boundary', () => {
+test('mounted scouts take the open side of houses that meet the map boundary', () => {
   for(const [x,y] of [[0,840],[0,-840],[1812,0],[-1812,0]]) {
     const block=house(x,y);
-    const {state:s,step}=deploy(platoon(0),platoon(0),172,[0,0],{city:true,structures:[block]});
-    // Both guards start on a line running through the closed side.
+    const {state:s,step}=deploy(platoon(2),platoon(2),172,[0,0],{city:true,structures:[block]});
+    // Both scouts start on a line running through the closed side.
     const start=along=>x?[Math.sign(x)*1825,along]:[along,Math.sign(y)*853];
     s.set(start(-200),blueSlot);
     s.set(start(200),redSlot);
@@ -960,10 +961,10 @@ test('melee troops take the open side of houses that meet the map boundary', () 
     for(let n=0;n<30*hz && !result;n++) {
       result=step();
       for(const i of [blueSlot,redSlot]) {
-        assert.ok(!insideHouse(s[i]-x,s[i+1]-y),'Guards walked through a wall');
+        assert.ok(!insideHouse(s[i]-x,s[i+1]-y),'Scouts walked through a wall');
       }
     }
-    assert.ok(result,'The opposing guards got stuck behind a house');
+    assert.ok(result,'The opposing scouts got stuck behind a house');
     inspect(s);
   }
 });
@@ -989,8 +990,8 @@ test('riflemen step behind a nearby corner to reload before resuming fire', () =
 });
 
 test('heavy shots strike the first wall and expose the target only after collapse', () => {
-  for(const kind of [6,8,9,11,14,16]) {
-    // Store the farther house first. Both lie between the shooter and the guard.
+  for(const kind of [8,9,10,11,14,15]) {
+    // Store the farther house first. Both lie between the shooter and the soldier.
     const buildings=[[3,28,0,12,1],[3,-24,0,12,1]];
     const {state:s,step,reset}=deploy(platoon(kind),platoon(0),19,[0,0],{structures:buildings,hour:12});
     s.set([-64,0],blueSlot);
@@ -1038,8 +1039,8 @@ test('a garrison takes falling masonry damage and loses its window when the roof
   assert.equal(s[redSlot+14],5);
 });
 
-test('an arrow in flight is intercepted when its target slips behind a building', () => {
-  const {state:s,step}=deploy(platoon(1),platoon(0),9,[0,0],{structures:[house(0,0)],hour:12});
+test('a rocket in flight is intercepted when its target slips behind a building', () => {
+  const {state:s,step}=deploy(platoon(9),platoon(0),9,[0,0],{structures:[house(0,0)],hour:12});
   s.set([-60,60],blueSlot);
   s.set([60,60],redSlot);
   s[blueSlot+6]=0;
@@ -1049,7 +1050,7 @@ test('an arrow in flight is intercepted when its target slips behind a building'
   for(let n=0;n<10;n++) step();
   assert.equal(s[impactsAt],11);
   assert.equal(s[redSlot+2],s[redSlot+3]);
-  assert.equal(s[structuresAt+5],90);
+  assert.equal(s[structuresAt+5],43);
 });
 
 test('a wall between a detonation and a soldier stops debris and most of the blast', () => {
@@ -1122,7 +1123,7 @@ test('a roof prevents blast displacement until a direct hit brings it down', () 
   assert.equal(s[structuresAt+7],s[26]);
 });
 
-test('a blast throws a living guard and an earlier casualty without counting the death twice', () => {
+test('a blast throws a living soldier and an earlier casualty without counting the death twice', () => {
   const {state:s,step,reset} = deploy(platoon(0,0,8),platoon(0));
   const fallen=header, survivor=header+stride, tank=header+2*stride;
   s[fallen+10]=100;
@@ -1149,7 +1150,7 @@ test('a blast throws a living guard and an earlier casualty without counting the
   assert.ok(s.slice(impulseAt).every(v=>v===0));
 });
 
-test('torchbearers reach the center and both flanks in every formation', () => {
+test('signalmen reach the center and both flanks in every formation', () => {
   const group=army(43);
   group[12]=5;
   for(let f=0;f<4;f++) {
@@ -1186,7 +1187,7 @@ test('only enemies trigger mines, blasts hit both sides once and a rematch rearm
   assert.equal(s[57],0);
 });
 
-test('a general changes orders on contact and under pressure, then leaves a gap when killed', () => {
+test('an officer changes orders on contact and under pressure, then leaves a gap when killed', () => {
   const {state:s,step}=deploy(platoon(0,17),platoon(0));
   const commander=header+stride;
   const enemy=header+2*stride;
@@ -1211,7 +1212,7 @@ test('a general changes orders on contact and under pressure, then leaves a gap 
   assert.equal(s[brain],0);
 });
 
-test('a nearby casualty makes a guard duck, then resume moving', () => {
+test('a nearby casualty makes a soldier duck, then resume moving', () => {
   const {state:s,step}=deploy(army(2),army(1));
   s.set([-315,0],blueSlot);
   s.set([-340,0],blueSlot+stride);
@@ -1228,7 +1229,7 @@ test('a nearby casualty makes a guard duck, then resume moving', () => {
 
 test('a rout startles witnesses once without keeping the whole line in panic', () => {
   const {state:s,step}=deploy(army(2),army(1));
-  s[blueSlot+10]=38;
+  s[blueSlot+10]=s[blueSlot+3]*.75;
   const fear=blueSlot+stride+12;
   step();
   assert.equal(s[blueSlot+16],1);
@@ -1243,11 +1244,11 @@ test('field medics have two treatments and cannot revive a fatal casualty', () =
   const {state:s,step}=deploy(platoon(0,19),army(1));
   const medic=header+stride;
   for(let use=1;use<=3;use++) {
-    s.set([-350,0,30],blueSlot);
+    s.set([-350,0,20],blueSlot);
     s.set([-375,0],medic);
     s[26]=(use-1)*65;
     step();
-    assert.equal(s[blueSlot+2],use<=2?42:30);
+    assert.equal(s[blueSlot+2],use<=2?32:20);
     assert.equal(s[brain+6+2],Math.max(0,2-use));
     if(use<=2) assert.equal(s[brain+4],s[26]);
   }
@@ -1400,7 +1401,7 @@ test('arm injuries weaken shots, leg injuries slow walking and fatal injuries en
   assert.equal(fatal[27], 0);
 });
 
-test('panic triggers retreat and regrouping, while machines and golems stay fearless', () => {
+test('panic triggers retreat and regrouping, while armoured vehicles stay fearless', () => {
   const {state: s, step} = wounded(0, .74, 1);
   assert.equal(s[48], 1);
   assert.equal(s[blueSlot + 16], 1);
@@ -1439,7 +1440,7 @@ test('a crawling soldier still counts at the edge until dying of wounds', () => 
 
 test('simultaneous fatal wounds draw only once both armies have no survivors', () => {
   const {state: s, step} = deploy(army(1), army(1));
-  for (const unit of [blueSlot, redSlot]) s[unit + 2] = .08;
+  for (const unit of [blueSlot, redSlot]) s[unit + 2] = s[unit + 3] * .0015;
   assert.equal(step(), 0);
   assert.equal(step(), 0);
   inspect(s);
@@ -1574,4 +1575,104 @@ test('a fallen tree releases its squad approach before troops reach the stump', 
   s[structuresAt + 5] = 0;
   step();
   assert.notDeepEqual([...s.slice(q + 7,q + 9)],[-415,121]);
+});
+
+test('defenders enter, climb, fire from upstairs and descend before crossing the street', () => {
+  const q=120858;
+  const {state:s,step,reset}=deploy(platoon(3),platoon(17),1,[0,0],
+    {city:true,structures:[[3,0,0,38,4]],hour:12});
+  s.set([-67,0],blueSlot);
+  s.set([65,0],redSlot);
+  s[brain+7]=2000;
+  s[blueSlot+6]=0;
+  for(let n=0;n<80 && !s[shelterAt];n++) assert.equal(step(),0);
+  const entry=s[26];
+  assert.equal(s[q],1);
+  assert.equal(s[q+1],1);
+  for(let n=1;n<26;n++) {
+    assert.equal(step(),0);
+    assert.equal(s[blueSlot+7],-1);
+    assert.equal(s[44],0);
+    if(n===17) {
+      assert.equal(s[q+1],2);
+      assert.equal(s[q],1.5);
+      // An officer with a clear view of the house cannot shoot the stairs.
+      s[brain+7]=0;
+      s[redSlot+6]=0;
+    }
+  }
+  assert.equal(step(),0);
+  assert.equal(s[q],2);
+  assert.equal(s[q+1],0);
+  assert.equal(s[blueSlot+8],entry+26);
+  assert.equal(s[redSlot+8],entry+26);
+  s[redSlot]=450;
+  s[brain+7]=2000;
+  const phases=new Set();
+  for(let n=0;n<200 && s[shelterAt];n++) {
+    assert.equal(step(),0);
+    phases.add(s[q+1]);
+    if(s[q+1]===4)assert.equal(s[q],1);
+  }
+  assert.deepEqual([...phases],[0,3,4]);
+  assert.ok(s[blueSlot]>0);
+  assert.equal(s[shelterAt],0);
+  assert.equal(s[structuresAt+8],0);
+  assert.deepEqual([...s.slice(q,q+4)],[0,0,0,0]);
+  reset();
+  assert.deepEqual([...s.slice(q,q+4)],[0,0,0,0]);
+});
+
+test('deployment uses both storeys only where the building has upper windows', () => {
+  for(const radius of [32,33,34,38,42]){
+    const {state:s,preview,reset}=deploy(platoon(0,3,6),platoon(3),2,[0,0],
+      {structures:[[3,-100,0,radius,3]]});
+    for(let j=0;j<3;j++)s.set([-100,0],header+stride*j);
+    preview();
+    const floors=[0,1,2].map(j=>s[120858+4*j]);
+    assert.deepEqual(floors,[33,38,42].includes(radius)?[2,1,2]:[1,1,1]);
+    assert.equal(s[structuresAt+8],3);
+    reset();
+    assert.ok(s.slice(120858,120870).every(x=>x===0));
+  }
+});
+
+test('rifles, anti-tank rifles and rockets have different effects on armour', () => {
+  const shot=(kind,enemy)=>{
+    const {state:s,step}=deploy(platoon(kind),platoon(enemy),1,[0,0],{hour:12});
+    s.set([-50,0],blueSlot);
+    s.set([50,0],redSlot);
+    s[brain+7]=1000;
+    s[blueSlot+6]=0;
+    step();
+    if(kind===9){
+      assert.equal(s[redSlot+2],s[redSlot+3]);
+      assert.ok(s[blueSlot+11]>0);
+      for(let n=0;n<10;n++)step();
+    }else assert.equal(s[blueSlot+11],0);
+    return s[redSlot+3]-s[redSlot+2];
+  };
+  assert.ok(shot(3,7)>shot(3,8));
+  assert.ok(shot(3,8)>shot(3,10));
+  assert.ok(shot(4,8)>shot(3,8));
+  assert.ok(shot(9,10)>shot(4,10));
+});
+
+test('a collapsing house releases soldiers in mid-climb', () => {
+  const {state:s,step}=deploy(platoon(3),platoon(17),1,[0,0],
+    {city:true,structures:[[3,0,0,38,4]],hour:12});
+  s.set([-67,0],blueSlot);
+  s.set([65,0],redSlot);
+  s[brain+7]=1000;
+  for(let n=0;n<100 && s[120859]!==2;n++)step();
+  assert.equal(s[120859],2);
+  s[56]=1;
+  s[structuresAt+5]=20;
+  s.set([0,0,s[26]-23,s[26]+1],shell);
+  step();
+  assert.equal(s[structuresAt+5],0);
+  assert.equal(s[structuresAt+8],0);
+  assert.equal(s[shelterAt],0);
+  assert.ok(s[blueSlot+2]<s[blueSlot+3]);
+  assert.deepEqual([...s.slice(120858,120862)],[0,0,0,0]);
 });

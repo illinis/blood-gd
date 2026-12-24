@@ -196,7 +196,7 @@ const Front=(()=>{
   function step(tick) {
     // The player may have dragged a vehicle after the last deployment.
     if(tick===1) {
-      for(const a of actors) if(a.kind===8 || a.kind===14) tracked.push({a,x:a.x,y:a.y});
+      for(const a of actors) if(cannonKinds.has(a.kind) || a.kind===16) tracked.push({a,x:a.x,y:a.y});
     }
     if(tick%4) return;
     for(const v of tracked) {

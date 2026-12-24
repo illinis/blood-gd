@@ -11,8 +11,8 @@ priv fn damage_structure(mut s: [f32], p: u64, damage: f32) {
 
 priv fn masonry_damage(kind: u64) -> f32 {
     match kind {
-        8 => 38.0f32, 11 => 26.0f32, 14 => 65.0f32, 16 => 13.0f32,
-        6 => 24.0f32, 9 => 47.0f32,
+        8 => 38.0f32, 9 => 47.0f32, 10 => 52.0f32,
+        11 => 26.0f32, 14 => 65.0f32, 15 => 70.0f32,
         _ => 0.0f32,
     }
 }
@@ -82,14 +82,14 @@ priv fn breach(mut s: [f32], j: u64, target: u64, id: u64, kind: u64) {
     let delay = if kind == 9 { 10.0f32 } else { 0.0f32 }
     mark_wall(mut s, j, id, s[target], s[target + 1], s[26] + delay)
     if kind == 9 {
-        // Negative flight IDs are fireballs aimed at masonry.
+        // Negative flight IDs are rockets aimed at masonry.
         s[i + 11] = -id.to_f32()
     } else {
         damage_structure(mut s, structure(id - 1), masonry_damage(kind))
     }
 }
 
-// Recheck the lane when a projectile arrives. An archer's target may
+// Recheck the lane when a projectile arrives. A bazooka team's target may
 // have slipped behind a house during the ten ticks of flight.
 priv fn land_projectile(mut s: [f32], j: u64, blocks: [u32]) {
     let i = slot(j)
@@ -111,7 +111,7 @@ priv fn land_projectile(mut s: [f32], j: u64, blocks: [u32]) {
             return
         }
     }
-    strike(mut s, i, target)
+    if !inside_transfer(s, flight.to_u64() - 1) { strike(mut s, i, target) }
 }
 
 // Intact masonry takes the force of an outside explosion. A blast on a

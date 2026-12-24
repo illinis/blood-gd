@@ -16,7 +16,7 @@ namespace skirmish
 // Each 24-value unit stores x, y, hp, max hp, team, kind, cooldown, target,
 // last attack, last hit, queued damage, projectile target + 1, fear, injuries,
 // cover type, regroup tick, status, last miss, sand damage, elevation, death
-// tick, local shock, courage and torchlight. 24100..24135 are the earthworks,
+// tick, local shock, courage and lamplight. 24100..24135 are the earthworks,
 // followed by 24 mines. 24576..63537: sand. 63538..67537: mortar shells.
 // 67538..73537: command and medical state (see command.blood).
 // 73538..74537: wall detours, 74538..78537: shelter assignments,
@@ -25,6 +25,7 @@ namespace skirmish
 // 108538..108857: smoke grenades (see squads.blood and smoke.blood).
 // 108858..112857: 400 structures. 112858..116857: projectile impacts.
 // 116858..120857: squad approaches and rally points.
+// 120858..124857: floor, entry/stair state and exit direction per soldier.
 priv fn slot(i: u64) -> u64 { 100 + i * 24 }
 
 @derive(Copy)
@@ -38,29 +39,29 @@ priv struct Stats {
 
 priv fn stats(kind: u64) -> Stats {
     match kind {
-        // Guards, bowmen, lancers
-        0 => Stats { hp: 51.0, pace: 0.79, reach: 29.0, damage: 26.0, delay: 30.0 },
-        1 => Stats { hp: 25.0, pace: 0.63, reach: 174.0, damage: 18.0, delay: 42.0 },
-        2 => Stats { hp: 59.0, pace: 1.42, reach: 34.0, damage: 33.0, delay: 39.0 },
-        // Riflemen, crossbows, dragoons
+        // Assault section, marksman and mounted scout.
+        0 => Stats { hp: 36.0, pace: 0.79, reach: 84.0, damage: 14.0, delay: 12.0 },
+        1 => Stats { hp: 25.0, pace: 0.63, reach: 185.0, damage: 36.0, delay: 61.0 },
+        2 => Stats { hp: 46.0, pace: 1.42, reach: 78.0, damage: 17.0, delay: 25.0 },
+        // Service rifle, anti-tank rifle and mounted rifle.
         3 => Stats { hp: 30.0, pace: 0.68, reach: 149.0, damage: 29.0, delay: 40.0 },
-        4 => Stats { hp: 29.0, pace: 0.60, reach: 132.0, damage: 35.0, delay: 56.0 },
-        5 => Stats { hp: 43.0, pace: 1.28, reach: 91.0, damage: 26.0, delay: 44.0 },
-        // Storm mages, dire wolves, tracked tanks
-        6 => Stats { hp: 26.0, pace: 0.63, reach: 137.0, damage: 31.0, delay: 52.0 },
-        7 => Stats { hp: 36.0, pace: 1.64, reach: 29.0, damage: 18.0, delay: 19.0 },
-        8 => Stats { hp: 91.0, pace: 0.42, reach: 103.0, damage: 14.0, delay: 16.0 },
-        // Fire mages, rune golems, walkers
-        9 => Stats { hp: 27.0, pace: 0.61, reach: 150.0, damage: 32.0, delay: 46.0 },
-        10 => Stats { hp: 99.0, pace: 0.55, reach: 37.0, damage: 46.0, delay: 49.0 },
-        11 => Stats { hp: 63.0, pace: 0.73, reach: 110.0, damage: 16.0, delay: 22.0 },
-        // Torchbearers, dune scorpions, rail crawlers, sand wyrms, pulse sentries
-        12 => Stats { hp: 31.0, pace: 0.74, reach: 28.0, damage: 20.0, delay: 27.0 },
-        13 => Stats { hp: 48.0, pace: 1.08, reach: 34.0, damage: 26.0, delay: 24.0 },
+        4 => Stats { hp: 29.0, pace: 0.60, reach: 159.0, damage: 28.0, delay: 56.0 },
+        5 => Stats { hp: 43.0, pace: 1.28, reach: 118.0, damage: 26.0, delay: 44.0 },
+        // Light machine gun, motorcycle with sidecar and medium tank.
+        6 => Stats { hp: 26.0, pace: 0.57, reach: 144.0, damage: 12.0, delay: 9.0 },
+        7 => Stats { hp: 36.0, pace: 1.64, reach: 93.0, damage: 13.0, delay: 16.0 },
+        8 => Stats { hp: 91.0, pace: 0.52, reach: 145.0, damage: 34.0, delay: 46.0 },
+        // Bazooka, heavy tank and light tank.
+        9 => Stats { hp: 27.0, pace: 0.61, reach: 135.0, damage: 32.0, delay: 58.0 },
+        10 => Stats { hp: 124.0, pace: 0.41, reach: 162.0, damage: 46.0, delay: 61.0 },
+        11 => Stats { hp: 63.0, pace: 0.73, reach: 122.0, damage: 23.0, delay: 31.0 },
+        // Signalman, armoured car, tank destroyer, assault gun and half-track.
+        12 => Stats { hp: 31.0, pace: 0.74, reach: 73.0, damage: 13.0, delay: 27.0 },
+        13 => Stats { hp: 48.0, pace: 1.08, reach: 117.0, damage: 16.0, delay: 22.0 },
         14 => Stats { hp: 60.0, pace: 0.49, reach: 194.0, damage: 49.0, delay: 74.0 },
-        15 => Stats { hp: 78.0, pace: 0.97, reach: 39.0, damage: 37.0, delay: 37.0 },
-        16 => Stats { hp: 41.0, pace: 0.86, reach: 97.0, damage: 10.0, delay: 10.0 },
-        // Generals, mortar crews and field medics
+        15 => Stats { hp: 78.0, pace: 0.55, reach: 149.0, damage: 37.0, delay: 54.0 },
+        16 => Stats { hp: 53.0, pace: 0.86, reach: 113.0, damage: 11.0, delay: 12.0 },
+        // Officers, mortar crews and field medics.
         17 => Stats { hp: 46.0, pace: 0.72, reach: 120.0, damage: 18.0, delay: 37.0 },
         18 => Stats { hp: 31.0, pace: 0.52, reach: 268.0, damage: 30.0, delay: 95.0 },
         _ => Stats { hp: 27.0, pace: 0.79, reach: 78.0, damage: 13.0, delay: 42.0 },
@@ -68,7 +69,7 @@ priv fn stats(kind: u64) -> Stats {
 }
 
 priv fn heavy(kind: u64) -> bool {
-    kind == 2 || kind == 5 || kind == 8 || kind == 10 || kind == 11 || (kind > 12 && kind <= 16)
+    kind == 2 || kind == 5 || machine(kind)
 }
 
 priv fn roll(mut s: [f32]) -> f32 {
@@ -129,17 +130,17 @@ priv fn place(mut s: [f32], i: u64, team: u64, number: u64, total: u64) {
 }
 
 priv fn deploy(mut s: [f32], team: u64) {
-    // Melee and armour screen the missile troops at the rear.
+    // Scouts and armour screen support teams farther back.
     let order = [2u64, 7, 13, 0, 10, 15, 12, 8, 5, 11, 16, 17, 3, 4, 19, 1, 6, 9, 14, 18]
     let total = s[27 + team].to_u64()
     let first = s[25].to_u64()
-    let torches = first
+    let lamps = first
     let number = 0u64
     for k in 0..20u64 {
         let kind = order[k]
         let hp = stats(kind).hp
         let count = s[60 + team * 20 + kind].to_u64()
-        if kind == 12 { torches = first + number }
+        if kind == 12 { lamps = first + number }
         for _ in 0..count {
             let i = slot(s[25].to_u64())
             place(mut s, i, team, number, total)
@@ -170,7 +171,7 @@ priv fn deploy(mut s: [f32], team: u64) {
         }
     }
     let count = s[72 + team * 20].to_u64()
-    if count > 0 && count < total { spread_lights(mut s, first, total, torches, count) }
+    if count > 0 && count < total { spread_lights(mut s, first, total, lamps, count) }
 }
 
 priv fn strike(mut s: [f32], i: u64, target: u64) {
@@ -180,49 +181,50 @@ priv fn strike(mut s: [f32], i: u64, target: u64) {
     let damage = if kind == 18 { 14.0f32 } else { weapon.damage }
     let impaired = (s[i + 13].to_u32() & 1u32) != 0
     let factor = if impaired { 0.65f32 } else { 1.0f32 }
-    if weapon.reach > 40.0 {
-        s[44] += 1.0
-        let dark = s[36] * (1.0f32 - s[i + 23])
-        let penalty = s[35] * 0.52f32 + dark * 0.12f32 + if impaired { 0.12f32 } else { 0.0f32 }
-        if penalty > 0.0 && roll(mut s) < penalty {
-            s[i + 17] = s[26]
-            // A near miss can make a soldier duck without causing a wound.
-            if human(enemy) { s[target + 21] += 0.085 }
-            s[45] += 1.0
-            return
-        }
-        if masonry_damage(kind) > 0.0 && s[54] > 0.0 {
-            let tx = s[target]
-            let ty = s[target + 1]
-            bombard(mut s, tx, ty, 12.0f32, masonry_damage(kind))
-        }
-        let cover = s[target + 14]
-        if cover > 0.0 {
-            if cover == 3.0 {
-                // Defenders expose more of themselves as masonry falls away.
-                let id = s[post((target - 100) / 24)].to_u64()
-                let intact = s[structure(id - 1) + 5] / 90.0f32
-                factor *= 0.5f32 - 0.26f32 * intact
-                mark_wall(mut s, (i - 100) / 24, id, s[target], s[target + 1], s[26])
-            } else {
-                factor *= if cover == 1.0 { 0.42f32 } else if cover == 2.0 { 0.58f32 }
-                    else if cover == 5.0 { 0.5f32 } else { 0.60f32 }
-            }
-            s[46] += 1.0
-        }
+    s[44] += 1.0
+    let dark = s[36] * (1.0f32 - s[i + 23])
+    let penalty = s[35] * 0.52f32 + dark * 0.12f32 + if impaired { 0.12f32 } else { 0.0f32 }
+    if penalty > 0.0 && roll(mut s) < penalty {
+        s[i + 17] = s[26]
+        // A near miss can make a soldier duck without causing a wound.
+        if human(enemy) { s[target + 21] += 0.085 }
+        s[45] += 1.0
+        return
     }
-    let bonus = if kind == 2 && (enemy == 1 || enemy == 4) { 1.45f32 }
-        else if kind == 0 && (enemy == 2 || enemy == 5) { 1.3f32 }
-        else if kind == 6 && machine(enemy) { 1.8f32 }
-        else if kind == 4 && heavy(enemy) { 1.4f32 }
-        else if kind == 9 && (enemy == 7 || enemy == 10 || enemy == 13 || enemy == 15) { 1.5f32 }
-        else { 1.0f32 }
+    if masonry_damage(kind) > 0.0 && s[54] > 0.0 {
+        let tx = s[target]
+        let ty = s[target + 1]
+        bombard(mut s, tx, ty, 12.0f32, masonry_damage(kind))
+    }
+    let cover = s[target + 14]
+    if cover > 0.0 {
+        if cover == 3.0 {
+            // Defenders expose more of themselves as masonry falls away.
+            let id = s[post((target - 100) / 24)].to_u64()
+            let intact = s[structure(id - 1) + 5] / 90.0f32
+            factor *= 0.5f32 - 0.26f32 * intact
+            mark_wall(mut s, (i - 100) / 24, id, s[target], s[target + 1], s[26])
+        } else {
+            factor *= if cover == 1.0 { 0.42f32 } else if cover == 2.0 { 0.58f32 }
+                else if cover == 5.0 { 0.5f32 } else { 0.60f32 }
+        }
+        s[46] += 1.0
+    }
+    // Unarmoured sidecars are vulnerable to rifle fire. Heavier armour
+    // resists small arms but is vulnerable to dedicated anti-tank weapons.
+    let bonus = 1.0f32
+    if machine(enemy) && enemy != 7 {
+        if kind == 4 { bonus = if enemy == 10 { 0.9f32 } else { 1.4f32 } }
+        else if kind == 9 || kind == 14 { bonus = 1.85 }
+        else if masonry_damage(kind) == 0.0 { bonus = if enemy == 10 { 0.19f32 } else { 0.36f32 } }
+    }
+    if (kind == 6 || kind == 16) && human(enemy) { s[target + 21] += 0.13f32 * factor }
     let strength = 0.8f32 + 0.4f32 * roll(mut s)
     s[target + 10] += damage * bonus * strength * factor
 }
 
 // The 48 × 24 playable sectors are padded by one empty cell on each side.
-// Every neighbor within 80 units (collision, torchlight, morale shock) is
+// Every neighbor within 80 units (collision, lamplight, morale shock) is
 // therefore in the surrounding 3 × 3 block, even on the edge of the map.
 priv fn sector_column(x: f32) -> u64 { ((x + 2000.0f32) / 80.0f32).to_u64() }
 priv fn sector_row(y: f32) -> u64 { ((y + 1040.0f32) / 80.0f32).to_u64() * 50 }
@@ -268,12 +270,12 @@ priv fn report(s: [f32], cell: u64, side: u64, mut reports: [u32], columns: [u32
 priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     mut reports: [u32], columns: [u32], next: [u32], mut routes: [u32], blocks: [u32]) {
     let i = slot(j)
-    // An arrow already in flight can land after the archer falls.
+    // A rocket can still land after its gunner falls.
     if s[i + 11] != 0.0 && s[26] - s[i + 8] >= 10.0 {
         land_projectile(mut s, j, blocks)
     }
     if s[i + 2] <= 0.0 { return }
-    if in_flight(s, j) {
+    if in_flight(s, j) || inside_transfer(s, j) {
         s[i + 7] = -1.0
         return
     }
@@ -347,14 +349,14 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
                     }
                     if kind == 12 && s[k + 5] != 12.0 && s[k + 16] == 0.0 { escort = true }
                     if triage && i != k && s[k + 2] < s[k + 3] && s[k + 16] != 2.0
-                        && mortal(s[k + 5].to_u64()) && s[26] - s[brain(index) + 4] > 60.0 {
+                        && human(s[k + 5].to_u64()) && s[26] - s[brain(index) + 4] > 60.0 {
                         let need = (1.0f32 - s[k + 2] / s[k + 3]) / (1.0f32 + d2 / 1800.0f32)
                         if need > priority {
                             priority = need
                             patient = index
                         }
                     }
-                    // Keep pools of torchlight spaced out as the lines converge.
+                    // Keep pools of lamplight spaced out as the lines converge.
                     if kind == 12 && s[k + 5] == 12.0 && d2 > 0.0 && d2 < 3600.0 {
                         let separate = (60.0f32 / std.f32.sqrt(d2) - 1.0f32) * 0.005f32
                         vx += dx * separate
@@ -415,24 +417,21 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     }
     let target = slot(foe)
     let distance = std.f32.sqrt(nearest)
-    let sight = s[37] * (1.0f32 + s[i + 23] * s[36] * 0.35f32 / (1.0f32 - 0.35f32 * s[36]))
+    let lookout = if s[quarters(j)] == 2.0 { 1.12f32 } else { 1.0f32 }
+    let sight = s[37] * lookout * (1.0f32 + s[i + 23] * s[36] * 0.35f32 / (1.0f32 - 0.35f32 * s[36]))
     let city = s[55] == 1.0
     // Mortars can lob rounds toward a reported contact outside direct sight.
     let reach = if kind == 18 { unit.reach } else { std.f32.min(unit.reach, sight) }
-    // The defender's stored ground position may be across the room.
-    // A close assault only has to reach the defended window.
-    let at_window = unit.reach <= 40.0 && s[target + 14] == 3.0 && s[post(foe)] > 0.0 &&
-        wall_distance(s, structure(s[post(foe)].to_u64() - 1), x, y) <= 13.0
     let check_lane = distance <= sight && distance > 40.0
     let smoke = city && check_lane && obscured(s, i, target)
-    let wall = if s[54] > 0.0 && (distance <= sight || at_window) {
+    let wall = if s[54] > 0.0 && distance <= sight {
         first_wall(s, blocks, x, y, s[target], s[target + 1])
     } else { 0u64 }
-    let screened_target = smoke || wall > 0 || (check_lane && !at_window && ridge_blocks(s, i, target))
+    let screened_target = inside_transfer(s, foe) || smoke || wall > 0 || (check_lane && ridge_blocks(s, i, target))
     // Mortar crews use direct-fire sidearms inside their minimum range.
     // An indirect shot over a crest still incurs the unseen-target scatter.
     let indirect = kind == 18 && distance >= 50.0
-    if screened_target && kind != 18 && reach > 40.0 && distance <= reach {
+    if screened_target && kind != 18 && distance <= reach {
         let exposed = clear_target(s, i, target, reach, heads, links, blocks)
         if exposed != target {
             target = exposed
@@ -457,19 +456,19 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     let group = s[member(j)].to_u64()
     if city && group > 0 && line_troop(s, j) && squad_action(s, squad(group - 1), j, distance, vx, vy, mut motion) { return }
     // The first wind-up starts on arrival. Later cooldowns run on the march.
-    let closing = !breaching && ((distance > reach && !at_window) || blocked)
+    let closing = !breaching && (distance > reach || blocked)
     if s[i + 8] >= 0.0 || !closing { s[i + 6] -= 1.0 }
     if s[54] > 0.0 && s[i + 6] > 6.0 && s[i + 8] >= 0.0 && s[i + 14] == 0.0 &&
         distance > 45.0 && distance <= reach && infantry(kind) && kind != 18 && !smoke &&
         duck_behind_wall(s, j, target, wall, distance, blocks, mut motion) { return }
     // Hold a firing position while the first wave approaches, but break
     // cover eventually so distant entrenched armies cannot deadlock.
-    let holding = !blocked && s[i + 14] > 0.0 && unit.reach > 40.0 && s[26] < 240.0
+    let holding = !blocked && s[i + 14] > 0.0 && s[26] < 240.0
     if city {
         // Pause to check the next street, then bound forward. Defenders
         // wait for a nearby smoke screen to lift instead of abandoning
         // the window and walking into the obscured street.
-        holding = s[post(j)] > 0.0 && unit.reach > 40.0 &&
+        holding = s[post(j)] > 0.0 &&
             ((smoke && distance <= reach) || s[26] - s[post(j) + 3] < 18.0f32 + (j % 13).to_f32())
     }
     if closing {
@@ -478,7 +477,7 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
             // A bearer keeps pace beside its file rather than rushing past
             // the rifles. A rally slows the vanguard while stragglers close.
             if escort && distance > 65.0 { pace *= 0.84 }
-            if order == 3.0 && distance < 160.0 && unit.reach <= 40.0 { pace *= 0.68 }
+            if order == 3.0 && distance < 160.0 && kind == 0 { pace *= 0.68 }
             if s[26] - s[i + 9] < 5.0 && human(kind) { pace *= 0.55 }
             let tx = if visible || blocked { s[target] } else { std.f32.floor(s[target] / 64.0f32) * 64.0f32 + 32.0f32 }
             let ty = if visible || blocked { s[target + 1] } else { std.f32.floor(s[target + 1] / 64.0f32) * 64.0f32 + 32.0f32 }
@@ -514,7 +513,7 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
             breach(mut s, j, target, face, kind)
         } else if indirect {
             mortar_fire(mut s, j, foe)
-        } else if kind == 1 || kind == 4 || kind == 9 {
+        } else if kind == 9 {
             s[i + 11] = (foe + 1).to_f32()
         } else {
             strike(mut s, i, target)
@@ -540,7 +539,7 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     // Fire from a fixed window or tree rather than being pushed out by
     // passing allies. On the march, take a nearby free post between shots.
     if s[post(j)] > 0.0 && (!closing || holding) {
-        if s[i + 14] == 4.0 && reach > 40.0 && distance > 36.0 {
+        if s[i + 14] == 4.0 && distance > 36.0 {
             // Keep the trunk between shooter and target. The two occupants
             // lean out on opposite sides and shift as the front turns.
             let p = structure(s[post(j)].to_u64() - 1)
@@ -644,7 +643,7 @@ priv fn advance(mut s: [f32]) {
 // The host can edit unit positions between deployment (0) and the first tick (1).
 @export("battle")
 pub fn battle(mut s: [f32], command: u32) -> i32 {
-    if s.len() < 120858 { return -1i32 }
+    if s.len() < 124858 { return -1i32 }
     if !(s[54] >= 0.0 && s[54] <= 400.0) || s[54].to_u32().to_f32() != s[54] { return -1 }
     if command == 0 {
         for n in 0..s[54].to_u64() {
@@ -677,7 +676,7 @@ pub fn battle(mut s: [f32], command: u32) -> i32 {
         if s[33] == 1.0 { init_sand(mut s) }
         ordnance_reset(mut s)
         for k in 82538..108858u64 { s[k] = 0.0 }
-        for k in 112858..120858u64 { s[k] = 0.0 }
+        for k in 112858..124858u64 { s[k] = 0.0 }
         reset_structures(mut s)
         deploy(mut s, 0)
         deploy(mut s, 1)

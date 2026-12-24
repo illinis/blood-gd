@@ -1,8 +1,8 @@
-// Torch light in projected ground coordinates. One world unit spans a
+// Signal lamps in projected ground coordinates. One world unit spans a
 // horizontal pixel and roughly half a vertical pixel at the standard tilt.
 const Lighting = (() => {
   const radius=108, lights=[], cells=new Map(), bins=[];
-  const offsets=[-1,0,1].map(Troops.torchOffset);
+  const offsets=[-1,0,1].map(Troops.lampOffset);
   let receivers, night, tilt;
 
   function stamp(size, stops) {
@@ -51,18 +51,18 @@ const Lighting = (() => {
     const c=portrait ? .27 : 1, s=portrait ? .963 : 0;
     const dunes=field?.[33];
     for(const a of live) {
-      if(a.kind!==12 || a.status===2) continue;
+      if(a.occluded || a.kind!==12 || a.status===2) continue;
       // Keep the emitter and spatial bins between frames, even as the
-      // camera moves through a formation of hundreds of torchbearers.
-      const light=a.torch??={carrier:a};
+      // camera moves through a formation of hundreds of signalmen.
+      const light=a.lamp??={carrier:a};
       const socket=offsets[a.view+1];
       const t=light.t=clock*13+a.i*.71;
-      light.flicker=.88+.08*Math.sin(t)+.06*Math.sin(t*2.57)+.03*Math.sin(t*3.4);
+      light.flicker=.92+.025*Math.sin(t);
       slope(field,a,c,s,light);
       const dx=socket.x*a.dir, dy=socket.y*2;
       light.x=a.sx+dx;
       light.y=a.sy+Math.round(light.shear*dx+light.depth*dy);
-      light.flame=a.sy+socket.flame+(a.cowering?5:0);
+      light.lens=a.sy+socket.lens+(a.cowering?5:0);
       lights.push(light);
       const cell=Math.floor(light.x/radius)+Math.floor(light.y/tilt/radius)*256;
       let bin=cells.get(cell);
@@ -156,10 +156,10 @@ const Lighting = (() => {
       ctx.setTransform(1,l.shear,0,l.depth,l.x,l.y);
       ctx.drawImage(pool,-radius,-radius);
     }
-    // Flatten a silhouette onto the sand, pointing away from the flame.
+    // Flatten a silhouette onto the sand, pointing away from the lamp.
     // A higher angle of incidence makes a shorter shadow under the bearer.
     for(const a of receivers) {
-      if(a.brightness<.1 || a.sx< -120 || a.sy< -80 || a.sx>w+120 || a.sy>h+80) continue;
+      if(a.occluded || a.brightness<.1 || a.sx< -120 || a.sy< -80 || a.sx>w+120 || a.sy>h+80) continue;
       const dx=a.sx-a.light.x, dy=(a.sy-a.light.y)/tilt;
       const d=Math.max(1,Math.sqrt(dx*dx+dy*dy));
       const len=Math.min(2.2,.33+d/30)/d;
@@ -172,7 +172,7 @@ const Lighting = (() => {
   }
 
   // The voxelizer keeps the facing of each visible pixel. Cache a warm
-  // variant per orientation so turning toward a flame lights the armour,
+  // variant per orientation so turning toward a lamp lights the armour,
   // while turning away leaves only a rim of light along the helmet.
   function lit(sprite,a) {
     if(!lights.length || !a.light) return sprite;
@@ -204,24 +204,14 @@ const Lighting = (() => {
     const {width,height}=ctx.canvas;
     ctx.save();
     ctx.globalCompositeOperation='lighter';
-    for(const {x,flame:y,t,flicker,carrier} of lights) {
+    for(const {x,lens:y,flicker,carrier} of lights) {
       if(x< -34 || x>width+34 || y< -34 || y>height+34) continue;
-      // Let individual flames stay bright while limiting additive bloom
-      // where a whole rank of torchbearers overlaps in projection.
-      ctx.globalAlpha=(.52+.46*night)*flicker/(1+carrier.fill*.24);
+      // Keep a steady glow inside the signal lamp's metal housing.
+      ctx.globalAlpha=(.42+.5*night)*flicker/(1+carrier.fill*.24);
       ctx.drawImage(halo,x-34,y-34);
       ctx.globalAlpha=1;
-      const lean=Math.round(Math.sin(t)*1.4), top=Math.round(flicker*10)-3;
-      ctx.fillStyle='#ff8d22';
-      ctx.fillRect(x+lean-1,y-top,2,top);
-      ctx.fillRect(x-2,y-3,4,5);
       ctx.fillStyle='#fff4aa';
-      ctx.fillRect(x-1,y-2,2,5);
-      for(let n=0;n<2;n++) {
-        const age=(t/7+n*.5)%1;
-        ctx.globalAlpha=1-age;
-        ctx.fillRect(x+Math.round(Math.sin(t*.6+n*3)*age*8),y-4-Math.round(age*14),1,1);
-      }
+      ctx.fillRect(x-1,y-1,2,3);
     }
     ctx.restore();
   }

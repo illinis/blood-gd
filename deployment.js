@@ -178,7 +178,7 @@ function chooseTroops(t,group,button) {
 }
 
 // Save edits by team, kind and serial within the kind, independent of WASM
-// indices. Inserting a new front rank must not lose a moved archer.
+// indices. Inserting a new front rank must not lose a moved marksman.
 function restorePositions() {
   const placed=[];
   const pending=[];
@@ -325,7 +325,7 @@ function point(e) {
 function pick(p,group) {
   let nearest=null, distance=Infinity;
   for(const a of actors) {
-    if(state[a.i+2]<=0) continue;
+    if(a.occluded || state[a.i+2]<=0) continue;
     const tall=largeUnit(a.kind);
     const dx=p.sx-a.sx, dy=p.sy-a.sy+(tall?13:10);
     const d=dx*dx+dy*dy*.7;
@@ -436,6 +436,7 @@ function drawSelection() {
     ctx.restore();
   }
   for(const a of selection.length?selection:hovering) {
+    if(a.occluded) continue;
     ctx.beginPath();
     ctx.ellipse(a.sx,a.sy,13,6,0,0,Math.PI*2);
     ctx.strokeStyle='#231715b0'; ctx.lineWidth=3; ctx.stroke();

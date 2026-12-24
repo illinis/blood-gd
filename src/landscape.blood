@@ -14,7 +14,8 @@ priv fn buried_lane(s: [f32], x: f32, y: f32, eye: f32, tx: f32, ty: f32, dest: 
 }
 
 priv fn viewpoint(s: [f32], i: u64) -> f32 {
-    s[i + 19] + if s[i + 14] == 3.0 { 20.0f32 } else if s[i + 16] == 2.0 { 4.0f32 }
+    s[i + 19] + if s[i + 14] == 3.0 { 20.0f32 + 18.0f32 * (s[quarters((i - 100) / 24)] - 1.0f32) }
+        else if s[i + 16] == 2.0 { 4.0f32 }
         else if heavy(s[i + 5].to_u64()) { 14.0f32 } else { 10.0f32 }
 }
 
@@ -42,7 +43,7 @@ priv fn clear_target(s: [f32], i: u64, target: u64, reach: f32, heads: [u32], li
                 let j = link.to_u64() - 1
                 link = links[j]
                 let k = slot(j)
-                if k == target || s[k + 4] == s[i + 4] || s[k + 2] <= 0.0 { continue }
+                if k == target || s[k + 4] == s[i + 4] || s[k + 2] <= 0.0 || inside_transfer(s, j) { continue }
                 let dx = s[k] - x
                 let dy = s[k + 1] - y
                 let d2 = dx * dx + dy * dy

@@ -9,9 +9,9 @@ const Squads=(()=>{
   let team=0, placing=false;
   const number=n=>String(n).padStart(2,'0');
   const name=n=>'Squad '+number(n);
-  const names=['Guard','Bowman','Lancer','Rifleman','Crossbow','Dragoon','Storm mage','Dire wolf',
-    'Tank','Fire mage','Rune golem','Walker','Torchbearer','Scorpion','Rail crawler','Sand wyrm',
-    'Sentry','General','Mortar','Medic'];
+  const names=['Assault soldier','Marksman','Mounted scout','Rifleman','AT rifleman','Mounted rifleman',
+    'Machine gunner','Motorcycle','Medium tank','Bazooka team','Heavy tank','Light tank','Signalman',
+    'Armoured car','Tank destroyer','Assault gun','Half-track','Officer','Mortar','Medic'];
   const label=a=>names[a.kind]+' #'+(Number(a.key.split('-')[1])+1);
   const current=()=>files[team].find(f=>f.id===selected[team]);
   function nextNumber(used) {
@@ -292,6 +292,7 @@ const Squads=(()=>{
     // Visible above the troops even when the file overlaps another
     // formation. Gold marks the leader, white marks the remaining slots.
     selection.forEach((a,n)=>{
+      if(a.occluded) return;
       const top=a.sy-(a.muzzle?25:largeUnit(a.kind)?40:33);
       ctx.fillStyle='#24180e';
       for(let r=0;r<5;r++) ctx.fillRect(a.sx-6+r,top+r,13-2*r,3);

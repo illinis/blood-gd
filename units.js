@@ -17,7 +17,8 @@ const Troops = (() => {
     red: ['d58d74','ac513e','83372b'], wine: ['884035','62312a','442420'],
     slate: steel, fur: steel, olive: ['89856a','625e4d','474437'],
     sage: ['9ec6b4','578275','325650'], gilt:['f3d791','be9550','8e6335'],
-    aether: ['daf7eb','a1dcdb','4c8d9e'], ember: ['fff5b9','ffb334','ef6020']
+    field:['939fa1','63767d','404e56'], khaki:['aa9e81','776d56','4f493e'],
+    ember: ['fff5b9','ffb334','ef6020']
   };
   const poses = new Map();
   // Decode the shared palette once, in the byte order used by ImageData.
@@ -34,16 +35,18 @@ const Troops = (() => {
   }
   const yawFor = view => view === 0 ? 0.63 : view > 0 ? 1.22 : -0.52;
   const tilt = .46, up = Math.sqrt(1-tilt*tilt);
-  const torchX=10, torchY=3, torchZ=26;
-  // Ground and flame use the same projection as the brazier in the model.
-  function torchOffset(view) {
+  const lampX=11, lampY=3, lampZ=17;
+  // Project the lantern's lens and the pool of light in the same direction.
+  function lampOffset(view) {
     const c=Math.cos(yawFor(view)), s=Math.sin(yawFor(view));
-    const x=Math.round(c*torchX+s*torchY), y=Math.round(tilt*(s*torchX-c*torchY));
-    return {x,y,flame:y-Math.round(up*torchZ)};
+    const x=Math.round(c*lampX+s*lampY), y=Math.round(tilt*(s*lampX-c*lampY));
+    return {x,y,lens:y-Math.round(up*lampZ)};
   }
 
   // A wounded rider retains the uniform but leaves the horse to crawl.
   const ARM=1, LEG=2, HEAD=4;
+  const vehicle=kind=>kind===7 || kind===8 || kind===10 || kind===11 || (kind>=13 && kind<=16);
+  const lengths=[17,23,20,21,27,24,23];
   const colors=new Uint32Array(size*size), depths=new Float32Array(size*size);
   const normals=new Int8Array(size*size);
   function render(team, kind, gait, attack, view, wound, crawling, detached=0, cowering=false, dead=false, flight=-1, toss=0) {
@@ -86,14 +89,14 @@ const Troops = (() => {
     }
 
     const cloth = team ? 'red' : 'blue', trim = team ? 'wine' : 'navy';
-    const dragoon = kind === 5, mounted = kind === 2 || dragoon;
-    const gunner = kind === 3 || dragoon, archer = kind === 1, crossbow = kind === 4;
-    const mage=kind===6 || kind===9;
+    const mounted=kind===2 || kind===5;
+    const hasPack=kind<=6 || kind===9;
     const lostArm=wound&ARM, lostLeg=wound&LEG, lostHead=wound&HEAD;
-    const pants=mounted?'leather':mage?trim:'olive';
+    const fabric=team?'khaki':'field';
+    const pants=mounted?'leather':'olive';
     const bob = gait === 2 || gait === 4 ? 1 : 0;
     const stride = gait === 1 ? 1.5 : gait === 3 ? -1.5 : 0;
-    let ox = 0, oy = 0, oz = 0, scale = 1, rotatedBox;
+    let ox = 0, oy = 0, oz = 0, scale = 1, rotatedBox, barrel;
 
     // Width, breadth and height are measured from the lower corner.
     function box(x, y, z, w, b, h, paint) {
@@ -109,7 +112,7 @@ const Troops = (() => {
     }
 
     function horse() {
-      const hide = dragoon ? 'fur' : 'coat';
+      const hide = kind===5 ? 'fur' : 'coat';
       for (const x of [-6,4]) for (const y of [-4,1]) {
         const step = x + stride * (y < 0 ? 1 : -1) * (x < 0 ? -1 : 1);
         box(step,y,0,3,3,2,'black');
@@ -121,12 +124,14 @@ const Troops = (() => {
       box(-8,-4,5,16,8,7,hide);
       // Saddle blanket, followed by the neck, eyes and bridle.
       box(-7,-4.5,6,12,9,6,trim);
-      box(-7,-4.7,7,12,9.4,4,cloth);
+      box(-7,-4.7,7,12,9.4,3,fabric);
+      box(-7,-4.7,10,12,9.4,1.5,cloth);
+      box(-8,-5,8,4,10,4,'leather');
       box(-6,-3.5,11,10,7,2,'leather');
       box(4,-3.5,8,5,7,7,hide);
       box(4,-2,12,3,4,5,'mane');
       box(6,-3,12,7,6,6,hide);
-      box(11,-2.5,11,4,5,3,dragoon?'mail':'muzzle');
+      box(11,-2.5,11,4,5,3,kind===5?'mail':'muzzle');
       box(14.8,-2,12,0.5,1,1,'black');
       box(7,-2.6,17,2,1.5,3,hide);
       box(7,1,17,2,1.5,3,hide);
@@ -151,11 +156,11 @@ const Troops = (() => {
         box(x-1.6,y,1.5,3,3,3.6+bob,pants);
       }
       if (!mounted) oz+=bob;
-      if (attack && kind!==12) ox+=gunner?-0.7:1.3;
+      if (attack && kind!==12) ox-=.7;
       box(-3,-3.6,4,6,7.2,6,trim);
-      box(-3,-3.8,5,6.2,7.6,5,cloth);
+      box(-3,-3.8,5,6.2,7.6,5,fabric);
       box(-3,-4,6,6.5,8,1.4,'leather');
-      box(-4,-3.5,4,1.4,7,7,cloth);
+      box(-4,-3.5,4,1.4,7,7,fabric);
       if (lostLeg) box(-3,-4,3,3,1,2,'wound');
       if (lostArm) {
         box(0,3,7,3,2,4,trim);
@@ -167,54 +172,45 @@ const Troops = (() => {
     }
 
     function faceMask() {
-      box(-3.5,-4,10,7.5,8,7.6,'black');
-      // Recessed eyes in the shadow of the brim.
-      box(3.7,-3.5,11,1.1,7,5,gunner?'black':'skin');
-      for (const y of [-2.6,.8]) {
-        box(4.2,y,13.2,1.1,1.8,2,gunner?'gold':'black');
-      }
-      box(2.5,-4,10,2.7,8,2.8,gunner?'mail':trim);
-      if (gunner) box(4.9,-1.5,10,2,3,2.8,'black');
+      box(-3.5,-4,10,7.5,8,7.6,'leather');
+      box(1,-4.1,10.6,4,8.2,6,'skin');
+      box(4.8,-3.6,13.6,.6,7.2,1.8,'leather');
+      for(const y of [-2.7,.9]) box(5.2,y,13.2,.7,1.8,1.8,'black');
+      box(4.9,-1,11.7,.9,2,1.8,'muzzle');
+      // Chinstrap and scarf beneath the rolled steel rim.
+      box(1.4,-4.25,11,1.5,8.5,4,'leather');
+      box(1,-4,9.8,4.2,8,1.6,trim);
     }
 
     function helmet() {
       faceMask();
-      // Rolled steel rim, a dark lower lip and a shallow domed crown.
-      const steel = gunner ? 'olive' : 'steel';
-      oz+=1.5;
-      box(-5.6,-5.7,14.7,11.6,11.4,1,'black');
-      box(-6,-5,15.4,12.6,10,1,steel);
-      box(-5,-6,15.4,10,12,1,steel);
-      box(-4.6,-4.7,16,9.5,9.4,2.7,gunner?'olive':'mail');
-      box(-3.7,-3.8,18,7.6,7.6,2,steel);
-      box(-2.5,-2.5,19.6,5,5,1,steel);
-      box(-5,-1.4,18.2,10,2.8,1,trim);
-      box(-4,-1.4,19.5,8,2.8,1.2,cloth);
-      box(4.8,-1.4,16,1,2.8,2.8,cloth);
-      if (mounted && !dragoon) {
-        // A horsehair crest and pennon mark a lancer at a glance.
-        box(-5,-1.7,20,7,3.4,3,cloth);
-        box(-7,-1.5,18,3,3,4,trim);
-        box(-8.5,-1.3,17,2.2,2.6,3,cloth);
+      // A wide shallow brim on blue, a deeper rear skirt on red.
+      const paint=kind===1?'olive':fabric;
+      if(team) {
+        box(-5.4,-5.6,13.6,7,11.2,3,paint);
+        box(-5.6,-5.4,15,12,10.8,1,'mail');
+        box(-5,-5.2,15.5,10.6,10.4,3.8,paint);
+      } else {
+        box(-6,-6,15.3,12.6,12,1,'mail');
+        box(-7,-5,16,14,10,1.2,paint);
+        box(-5,-7,16,10,14,1.2,paint);
+        box(-5,-5,17,10.2,10,2.4,paint);
       }
-      oz-=1.5;
-    }
-
-    function hood() {
-      box(-5,-5,10,9,10,8,trim);
-      box(-4.5,-4.5,12,9,9,7,cloth);
-      box(-4,-3.6,18,7,7.2,2,cloth);
-      box(-5,-2,17,3,4,2,trim);
-      box(3.5,-4,11,1,8,6,'black');
-      faceMask();
-      if (crossbow) {
-        // Armoured leather coif, steel brow plate, horizontal visor slit.
-        box(-5,-5.2,14,10,10.4,3,'leather');
-        box(-3,-4.4,17,6,8.8,3,'leather');
-        box(4,-4.5,12,1.5,9,4,'black');
-        box(4.4,-5,14.5,1.8,10,2,'steel');
-        box(4.6,-4,10,1,8,3,'mail');
-        box(-1,-5.5,14,1.5,1,2,'brass');
+      box(-4,-4,19,8,8,1.7,paint);
+      box(-3,-3,20.5,6,6,.7,paint);
+      if(kind===1) {
+        // Netting and strips of hessian break up the marksman's outline.
+        for(const y of [-3,1]) box(-4,y,20.4,8,1,1,'leather');
+        for(const x of [-3,1]) box(x,-4,20.4,1,8,1,'khaki');
+        box(-5,-5,13,3,10,6,'olive');
+      } else {
+        box(-5,-1.4,18.2,10,2.8,1.7,trim);
+        box(-4,-1.4,20,8,2.8,1.5,cloth);
+      }
+      box(4.8,-1.4,16,1,2.8,2.8,cloth);
+      if(kind===2) {
+        box(4.8,-4,14.4,1.4,8,1.8,'leather');
+        for(const y of [-3.7,.7]) box(5.6,y,14,1,3,2.5,'steel');
       }
     }
 
@@ -233,125 +229,118 @@ const Troops = (() => {
       }
     }
 
-    function bow() {
-      // Quiver with three fletched shafts, and the bow in the near hand.
-      box(-6.8,-3,6,3,4.5,8,'leather');
-      for (let n=0;n<3;n++) {
-        box(-7,-3+n*1.5,12,1,1,5+n%2,'oak');
-        box(-7.5,-3+n*1.5,16+n%2,1.5,1,2,'bright');
+    function fieldKit() {
+      // Webbing, paired ammunition pouches, canvas pack and bedroll.
+      box(-6.5,-4,5,3.5,8,7,kind===1?'olive':trim);
+      box(-7,-4.1,9.5,2.5,8.2,2,fabric);
+      box(-7.8,-4.6,11.5,4,9.2,2.5,'khaki');
+      for(const y of [-4,1]) {
+        box(2.6,y,6,2,3,3,'leather');
+        box(2.8,y,8,2,3,.8,'oak');
+        box(-7.3,y+.8,7,1,1.2,7,'leather');
       }
-      if (lostArm || toss) oy=7;
-      box(1,-5,7,4,2,2,'leather');
-      box(4,-4.5,8,7,2.5,2,'skin');
-      for (let h=-7;h<=7;h++) {
-        const curve=Math.round(h*h/11);
-        box(12-curve,-4,10+h,1.6,1.3,1.5,'oak');
-        box(attack ? 8 : 3+Math.abs(h)*.7,-3.3,10+h,.8,.8,1.1,'iron');
+      if(kind===6) {
+        box(-8,-4.5,4,2,9,5,'olive');
+        for(let j=0;j<5;j++) box(-8,-4+j*1.7,8,1.5,1,2,'gilt');
       }
-      if (!attack) {
-        box(1,-4.2,10,14,.8,1,'leather');
-        box(14,-4.4,9.5,2,1,1.8,'iron');
-      }
-    }
-
-    function arbalest() {
-      if (lostArm || toss) oy=7;
-      box(1,-5,7,4,2.5,2.3,'leather');
-      box(4,-4,8,5,2,2,'muzzle');
-      box(3,-4,9,11,3,2,'oak');
-      box(5,-4.1,9,2,3.2,2.2,'brass');
-      for(let n=-8;n<=8;n++) {
-        box(12-n*n*.06,-3+n,10.5,2,1.6,2,'steel');
-        box(attack ? 8 : 4+Math.abs(n)*.5,-2.5+n,11.5,.8,1.5,.8,'bright');
-      }
-      if (!attack) {
-        box(3,-3,11,12,1,1,'brass');
-        box(14,-3.5,10.8,3,2,1.5,'iron');
+      if(kind===9) {
+        for(const y of [-3,1]) {
+          box(-8,y,5,2.5,2.5,10,'olive');
+          box(-7.5,y+.5,15,1.5,1.5,2,'brass');
+        }
       }
     }
 
-    function rifle() {
-      // Canvas haversack with a rolled blanket and brass clasp.
-      box(-6.5,-4,5,3.5,8,7,trim);
-      box(-7,-4.2,10,3,8.4,2,cloth);
-      box(-7,-4.6,12,3,9.2,2.6,'muzzle');
-      if (lostArm || toss) oy=7;
-      box(-2,-5.7,6,5,3,5,cloth);
-      box(3,-5,8,5,2,2,'muzzle');
-      // Lower from a diagonal carry to the aim line. The longer barrel,
-      // front sight and bayonet stay clear of the horse's head.
-      const offset = dragoon?3:0;
+    function flash(x,y,z) {
+      if(!attack) return;
+      const [u,v]=project(ox+x*scale,oy+y*scale,oz+z*scale);
+      barrel=[Math.round(u-origin),Math.round(v-ground)];
+      box(x,y-1.3,z-1.3,5,2.6,2.6,'ember');
+      box(x+1,y-.6,z-2.5,2,1.2,5,'bright');
+    }
+
+    function firearm() {
+      fieldKit();
+      if(lostArm || toss) oy=7;
+      const smg=kind===0, scope=kind===1, antiTank=kind===4, lmg=kind===6;
+      const length=lengths[kind];
+      const rise=attack || smg ? 0 : antiTank ? .49 : lmg ? .1 : scope ? .78 : 1;
       const z=attack?11:8;
-      const rise=attack ? 0 : (dragoon ? .82 : .87);
-      for(let n=0;n<19+offset;n++) {
-        const wooden=n<12, height=n<5?3:wooden?2:1.4;
-        box(n,-4.5,z+n*rise,1.7,wooden?2:1.5,height,
-          wooden?'leather':'mail');
-        if(n>6) box(n,-4.4,z+n*rise+height,1.5,1.2,.7,'steel');
+      // Both hands meet the same gun as it pivots up from a low carry.
+      box(-2,-5.8,6,5,3,5,fabric);
+      box(-2,-6,9,4,3,2,cloth);
+      box(-2,-6.1,7,4,1,1.5,cloth);
+      box(3,-5,8,5,2,2,'leather');
+      box(5,-5.2,8,2,2.4,2.2+rise*6,'skin');
+      const wood=smg?5:lmg?6:antiTank?9:13;
+      for(let n=0;n<length;n++){
+        const height=n<5?3:n<wood || lmg || antiTank?2:1.35;
+        box(n,-4.5,z+n*rise,1.7,n<wood?2:1.6,height,n<wood?'leather':'mail');
+        if(n>=5)box(n,-4.4,z+n*rise+height,1.5,1.2,.7,'steel');
       }
-      box(17+offset,-4.5,z+(17+offset)*rise,1.2,2,3,'black');
-      if (attack) {
-        box(20+offset,-5,11,5,3,1.7,'ember');
-        box(21+offset,-4,10,2,1,4,'bright');
+      if(scope) {
+        for(const n of [5,9])box(n,-4.5,z+n*rise+2,1.4,2,2,'mail');
+        for(let n=2;n<=12;n++)box(n,-4.5,z+n*rise+3.4,2,2,n===12?2.8:1.8,'black');
       }
+      if(smg) {
+        box(8,-5.5,z-4,4,3.5,5,'black');
+        box(6,-5,z+1.6,7,2.5,1,'steel');
+      }
+      if(lmg) {
+        box(10,-5,z+rise*10+2,3,2,5,'black');
+        box(8,-5,z+rise*10+6,4,2,1.6,'mail');
+        box(5,-5.5,z+rise*5,9,3.5,2,'steel');
+      }
+      if(antiTank || lmg) {
+        for(const side of [-1,1])for(let k=0;k<4;k++)
+          box(length-6+k,-4.5+k*side*.6,z+rise*(length-6)-k,1.7,1.5,1.7,'mail');
+      }
+      if(antiTank)box(length-2,-5.2,z+rise*(length-2)-.5,3.5,3,3.5,'black');
+      else box(length-2,-4.5,z+(length-2)*rise,1.2,2,3,'black');
+      flash(length+1,-3.7,z+1);
     }
 
-    function guard() {
-      box(0,3,7,6,3,3,'steel');
-      box(4,2,7,3,3,3,'leather');
-      if (mounted) {
-        for (let n=0;n<22;n++) {
-          const h=attack ? 0 : n*.97;
-          box(4+n,2,8+h,2,1.5,1.5,n>=18?'iron':'oak');
-        }
-        if (!attack) {
-          box(13,2,23,7,1,3.5,cloth);
-          box(11,2,23,3,1,1.8,trim);
-        }
-      } else {
-        for (let n=0;n<12;n++) {
-          const x=6+(attack?n:n*.58), z=9+(attack?0:n);
-          box(x,2,z,2,2,1.8,'iron');
-          box(x+1,1.9,z,1,1,1.4,'bright');
-        }
-        if (attack) box(7,2,7,1.5,2,6,'brass');
-        else box(4.6,1.7,10,5.5,2,1.5,'brass');
+    function bazooka() {
+      fieldKit();
+      if(lostArm || toss) oy=10;
+      box(-1,-6,6,4,3,5,fabric);
+      box(-1,-6.4,9,4,3,1.5,cloth);
+      box(3,-7,8,6,2.5,3,'leather');
+      box(6,-7,9,2.5,2.5,4,'skin');
+      const rise=attack?0:.26;
+      for(let x=-11;x<18;x++){
+        const ring=x===-11 || x===-7 || x===10 || x===17;
+        const d=ring ? .65 : 0;
+        box(x,-8-d,12+x*rise-d,1.9,4+2*d,4+2*d,ring?'mail':'olive');
       }
-      if (lostArm) return;
-      // Trench shield with a steel rim and the unit's chevron.
-      if(toss) {
-        box(-6,-4,3,2,8,10,'steel');
-        box(-6.3,-3,4,1,6,8,cloth);
-        return;
-      }
-      ox-=.8;
-      box(-1,-5,7,4,2,3,'steel');
-      box(-3,-6,4,10,1.6,9,'steel');
-      box(-2,-6,3,8,1.6,3,'mail');
-      box(-2,-6.3,5.5,8,.8,6.6,cloth);
-      box(-1,-6.3,4.5,6,.8,2,trim);
-      box(1,-6.6,5,2,.8,7,'iron');
-      ox+=.8;
+      box(18,-7.5,12.5+17*rise,1.2,3,3,'black');
+      box(5,-8,15+5*rise,1.4,2,3,'steel');
+      if(attack)box(-16,-7,13,5,2,2,'ember');
+      flash(19,-6,14);
     }
 
-    function torchbearer() {
-      // A heavy mantle, fighting knife and a caged oil torch held high.
-      box(-5,-4,2,3,8,9,trim);
-      box(-5.5,-4.5,9,7,9,3,cloth);
-      if (!lostArm && !toss) {
-        box(0,-5,7,6,3,3,'leather');
-        box(5,-5,6,2,3,4,'black');
-        if (attack) box(7,-4.5,8,9,1.5,2,'iron');
-        else box(6,-4.5,9,2,1.5,6,'iron');
-      }
+    function lantern(z) {
+      const x=lampX,y=lampY;
+      box(x-3,y-3,z-4,6,6,1.6,'mail');
+      box(x-2.5,y-2.5,z-2.5,5,5,5,'ember');
+      for(const side of [-1,1])box(x+side*2.3-.5,y-3,z-3,1,1,5.5,'black');
+      box(x-3,y-3,z+2,6,6,1.5,'mail');
+      box(x-1.5,y-1.5,z+3.5,3,3,1.2,'brass');
+    }
+
+    function signalman() {
+      box(-6,-4,4,4,8,9,'olive');
+      box(-6,-4,11,4,8,1,'brass');
+      box(-5,-3,13,1,1,14,'mail');
+      const hand=lostArm || toss ? 2 : -5;
+      box(0,hand,7,6,3,3,fabric);
+      box(5,hand,7,2,3,4,'leather');
+      box(6,hand+.5,10,7,2,2,'steel');
+      flash(13,hand+1.5,11);
       box(1,2,8,6,3,3,cloth);
       box(6,2,9,5,3,4,'leather');
-      const x=torchX,y=torchY;
-      box(x-1,y-1,4,2,2,17,'oak');
-      box(x-2,y-2,18,4,4,5,'black');
-      box(x-3,y-3,21,6,6,2,'iron');
-      box(x-2,y-2,23,4,4,5,'ember');
-      box(x-2,y-1,27,2,2,4,'ember');
+      box(lampX-1,lampY-1,9,2,2,5,'black');
+      lantern(lampZ);
     }
 
     function serviceCap() {
@@ -434,36 +423,13 @@ const Troops = (() => {
       box(6,y,7,2.5,2.4,3,'leather');
       box(7,y,8,2,2,4,'black');
       box(7,y,10,attack?9:6,2,2.5,'steel');
-      if (attack) box(16,y,10,4,2.5,2.5,'ember');
+      flash(16,y+1,11);
     }
 
     // The head is a submodel shared by upright, prone and detached poses.
     function head() {
-      if (mage) {
-        const fire=kind===9, glow=fire?'ember':'aether';
-        box(-4,-4,11,8,8,6,'black');
-        for (const y of [-2.8,1.2]) box(4,y,13,1,1.7,1.5,glow);
-        box(1,-3.5,10,3.5,7,2,'mail');
-        if (fire) {
-          box(-5,-4.5,12,7,9,6,trim);
-          box(-4,-4,16,9,8,3,cloth);
-          box(-4.5,-4.5,17,9,9,1,'brass');
-          for (const x of [-3,0,3]) {
-            box(x,-1.5,18,2,3,3,'ember');
-            box(x-1,-1,20,2,2,x===0?4:2,'gold');
-          }
-        } else {
-          box(-6,-6,16,12,12,2,'mail');
-          box(-5,-4,18,8,8,3,cloth);
-          box(-5,-4.1,18,8,8.2,1,'brass');
-          box(-6,-3,21,6,6,2,trim);
-          box(-8,-2,23,5,4,2,cloth);
-          box(-10,-1,24,3,2,2,'steel');
-          box(-1,-4.5,18,2,1,2,glow);
-        }
-      } else if (kind===17) serviceCap();
+      if (kind===17) serviceCap();
       else if (kind===19) medicHelmet();
-      else if (archer || crossbow) hood();
       else helmet();
     }
 
@@ -491,18 +457,18 @@ const Troops = (() => {
           box(0,side*4-1.5,1+lift,4,3,3,cloth);
           box(1,y-1.5,.2,elbow+1,3,2.8,trim);
           box(elbow,y-1.5,.1,6,3,2,'leather');
-          box(elbow+5,y-1.5,.1,3,3,1.8,mage?'brass':'muzzle');
+          box(elbow+5,y-1.5,.1,3,3,1.8,'muzzle');
         }
       }
       box(-6,-3.5,.6,10,7,3.6+lift,trim);
       box(-5,-3.5,2,9,7,2.7+lift,cloth);
       box(-4,-3.7,.6,2,7.4,4.5+lift,'leather');
       box(-4,0,4.8+lift,2,1.3,.8,'brass');
-      if (gunner) box(-3,-2.8,4.4+lift,4,5.6,1.6,'olive');
+      if (hasPack) box(-3,-2.8,4.4+lift,4,5.6,1.6,'olive');
       if (lostHead) {
         box(4,-1.5,1,1.4,3,2.4,'wound');
       } else {
-        scale=mage ? .65 : .74;
+        scale=.74;
         ox=6+pull*.55;
         oz=.2+lift-10*scale;
         head();
@@ -529,10 +495,8 @@ const Troops = (() => {
       box(1,3,8,6,3,3,trim);
       if (kind===12) {
         box(6,2,7,5,3,4,'leather');
-        box(torchX-1,torchY-1,4,2,2,15,'oak');
-        box(torchX-2,torchY-2,16,4,4,5,'black');
-        box(torchX-3,torchY-3,19,6,6,2,'iron');
-        box(torchX-2,torchY-2,21,4,4,5,'ember');
+        box(lampX-1,lampY-1,9,2,2,5,'black');
+        lantern(lampZ-2);
       }
       ox+=3.5;
       oz-=2.5;
@@ -542,12 +506,12 @@ const Troops = (() => {
     // Each collapsed pose has its own ground contacts. Fallen cavalry lie
     // beside the mount, and a missing limb stays absent in the final pose.
     function remains() {
-      if ([7,8,10,11,13,14,15,16].includes(kind)) {
-        drawWreck({kind,box,trim});
+      if (vehicle(kind)) {
+        drawVehicle({kind,box,cloth,trim,wreck:true});
         return;
       }
       if (mounted) {
-        const hide=dragoon?'fur':'coat';
+        const hide=kind===5?'fur':'coat';
         box(-11,2,.3,19,8,6,hide);
         box(-6,2,1,10,9,6,trim);
         box(-6,6,6,10,2,1,'leather');
@@ -598,13 +562,19 @@ const Troops = (() => {
       } else if (kind===18) {
         box(-6,8,.1,15,4,3,'mail');
         box(7,7.5,.1,2,5,4,'steel');
-      } else if (kind===12 || gunner || archer || crossbow) {
-        box(-9,8,.1,13,2,1.3,'leather');
-        box(3,8,.1,kind===12?4:7,2,2,'mail');
+      } else if (kind===9) {
+        box(-11,8,0,24,4,4,'olive');
+        box(10,7.5,0,2,5,5,'mail');
+      } else if (kind===12) {
+        box(-7,8,.1,6,6,5,'mail');
+        box(-1,10,.1,7,1.5,1.5,'black');
+      } else if (hasPack) {
+        box(-9,8,.1,10,2,1.3,'leather');
+        box(1,8,.1,kind===0?5:kind===4?15:10,2,2,'mail');
       }
       if (lostHead) box(4,-2,.2,2,4,3,'wound');
       else {
-        scale=mage ? .58 : .64;
+        scale=.64;
         ox=7;
         oy+=faceUp ? -1.4 : 1;
         oz=.1-10*scale;
@@ -642,7 +612,7 @@ const Troops = (() => {
       };
       box(-3,-4,4,6,8,7,cloth);
       box(-3.1,-4.2,5,6.2,8.4,1.5,'leather');
-      if(gunner) box(-5,-3,6,3,6,6,'olive');
+      if(hasPack) box(-5,-3,6,3,6,6,'olive');
       if(lostHead) box(-1.5,-1.5,10,3,3,2,'wound');
       else head();
 
@@ -679,7 +649,7 @@ const Troops = (() => {
       } else {
         box(-4,-1.5,2,4,3,3,cloth);
         box(-1,-1.5,2,3.5,3,2.5,'leather');
-        box(2,-1.5,2,2.5,3,2.5,mage?'brass':'muzzle');
+        box(2,-1.5,2,2.5,3,2.5,'muzzle');
         box(-5,-1,2.5,1,2,2,'wound');
       }
     }
@@ -689,25 +659,15 @@ const Troops = (() => {
     else if (detached) detachedPart();
     else if (crawling) prone();
     else if (cowering) duck();
-    else if (kind>=6 && kind<=16 && kind!==12 && !(mage && (wound || toss))) {
-      drawSpecial({kind,box,gait,attack,view,cloth,trim,bob,stride});
-    } else {
+    else if (vehicle(kind)) drawVehicle({kind,box,gait,attack,cloth,trim,flash});
+    else {
       uniform();
       if (lostHead) box(-1.5,-1.5,10.5,3,3,1.5,'wound');
       else head();
-      if (mage) {
-        box(-4,-3.5,3,7.5,7,3.5,trim);
-        box(1,2,8,8,2.5,2.5,'leather');
-        box(8,2,2,2,2,17,'oak');
-        box(7,1,18,4,4,2,'brass');
-        box(7,1,20,4,4,4,kind===9?'ember':'aether');
-        if (!lostArm && !toss) box(1,-5,7,5,2.5,3,'brass');
-      } else if (kind===12) torchbearer();
+      if (kind===9) bazooka();
+      else if (kind===12) signalman();
       else if (kind>=17) support();
-      else if (archer) bow();
-      else if (crossbow) arbalest();
-      else if (gunner) rifle();
-      else guard();
+      else firearm();
       if(toss) release();
     }
 
@@ -718,9 +678,10 @@ const Troops = (() => {
     const h=image.height=Math.min(size,maxY+2)-top;
     image.left=left-origin;
     image.top=top-ground;
+    image.barrel=barrel;
     const ctx=image.getContext('2d',{willReadFrequently:true});
     const pixels=ctx.createImageData(w,h), output=new Uint32Array(pixels.data.buffer);
-    // Keep compact source pixels for torchlight. No canvas readback when
+    // Keep compact source pixels for lamplight. No canvas readback when
     // a troop changes direction or is illuminated for the first time.
     if(!dead && !detached && flight<0) {
       image.pixels=pixels;
@@ -747,7 +708,7 @@ const Troops = (() => {
   }
 
   function pose(team, kind, gait=0, attack=false, view=0, wound=0, crawling=false, cowering=false, throwAge=-1) {
-    if (kind===7 || kind===8 || kind===10 || kind===11 || (kind>=13 && kind<=16)) {
+    if (vehicle(kind)) {
       wound=0;
       crawling=cowering=false;
     }
@@ -761,9 +722,9 @@ const Troops = (() => {
     if (crawling || (wound&HEAD)) cowering=false;
     if (cowering) gait=0;
     if (crawling || cowering || (wound&HEAD)) attack=false;
-    // Both feet meet at the same height twice per stride. Tracks, flags,
-    // burrowers and prone head movements use the full four-frame cycle.
-    if(gait===4 && !crawling && kind!==8 && kind!==14 && kind!==15 && kind!==17) gait=2;
+    // Walking meets at the same height twice per stride. Wheels, tracks,
+    // flags and prone head movements use the full four-frame cycle.
+    if(gait===4 && !crawling && kind!==17 && !vehicle(kind)) gait=2;
     const key=team | (kind<<1) | (gait<<6) | (attack<<9) | ((view+1)<<10) |
       (wound<<12) | (crawling<<15) | (cowering<<16) | (toss<<17);
     let image=poses.get(key);
@@ -776,6 +737,13 @@ const Troops = (() => {
   }
 
   const bodies=new Map();
+  // The shot leaves the projected tip of the actual weapon. Keep this
+  // independent of walking bob, just as we do for the lamp socket.
+  function muzzle(a) {
+    const [dx,dy]=pose(a.side,a.kind,0,true,a.view,a.wound).barrel || [10,-12];
+    return [a.sx+a.dir*dx,a.sy+dy];
+  }
+
   function fallen(team,kind,view,wound) {
     const key=team | (kind<<1) | ((view+1)<<10) | (wound<<12);
     if (!bodies.has(key)) bodies.set(key,render(team,kind,0,false,view,wound,false,0,false,true));
@@ -825,5 +793,5 @@ const Troops = (() => {
       Math.round((canvas.height-h*zoom)/2),Math.round(w*zoom),Math.round(h*zoom));
     ctx.restore();
   }
-  return {pose, fallen, thrown, part, portrait, torchOffset, draw};
+  return {pose, fallen, thrown, part, portrait, lampOffset, muzzle, draw};
 })();

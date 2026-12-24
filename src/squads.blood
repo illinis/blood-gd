@@ -9,14 +9,14 @@ priv fn member(j: u64) -> u64 { 82538 + j * 2 }
 // approach house, thrower's house/window, detonation tick, approach start.
 priv fn squad(n: u64) -> u64 { 84538 + n * 24 }
 
-// Infantry, cavalry, beasts and machines each form their own files.
-// Generals, mortar crews and medics work independently unless assigned.
+// Infantry, cavalry, reconnaissance vehicles and armour each form their own files.
+// Officers, mortar crews and medics work independently unless assigned.
 priv fn column_type(kind: u64) -> u32 {
     if kind >= 17 { return 0u32 }
     if infantry(kind) { return 1u32 }
     if kind == 2 || kind == 5 { return 2u32 }
-    if machine(kind) { return 4u32 }
-    3u32
+    if kind == 7 || kind == 13 || kind == 16 { return 3u32 }
+    4u32
 }
 
 priv fn line_troop(s: [f32], j: u64) -> bool {
@@ -24,7 +24,7 @@ priv fn line_troop(s: [f32], j: u64) -> bool {
 }
 
 // Match from the final, player-edited deployment. Never pull a lone picket
-// across town to fill a file. Prefer a shooter for the first guard's partner.
+// across town to fill a file. Prefer a shooter for the assault section’s partner.
 priv fn form_squads(mut s: [f32]) {
     let count = s[25].to_u64()
     let categories = [0u32; 1000]
@@ -123,7 +123,7 @@ priv fn preview_squads(mut s: [f32]) -> bool {
 
 priv fn ready(s: [f32], j: u64) -> bool {
     let i = slot(j)
-    s[i + 2] > 0.0 && s[i + 16] == 0.0 && !in_flight(s, j) && s[26] >= s[brain(j) + 1]
+    s[i + 2] > 0.0 && s[i + 16] == 0.0 && !in_flight(s, j) && !inside_transfer(s, j) && s[26] >= s[brain(j) + 1]
 }
 
 priv fn regroup(mut s: [f32], q: u64) {

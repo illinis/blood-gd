@@ -1,13 +1,13 @@
 namespace skirmish
 
-// General influence, suppression deadline, bandages, last treatment given,
+// Officer influence, suppression deadline, bandages, last treatment given,
 // last treatment received, and healing pending simultaneous wound resolution.
 priv fn brain(j: u64) -> u64 { 67538 + 6 * j }
 
 // Seed one light near the formation's center, then fill the widest gaps.
 // Swap only positions, keeping roster indices and unit serials stable.
 // The nearest-light cache moves with each ground position.
-priv fn spread_lights(mut s: [f32], first: u64, total: u64, torches: u64, count: u64) {
+priv fn spread_lights(mut s: [f32], first: u64, total: u64, lamps: u64, count: u64) {
     let x = 0.0f32
     let y = 0.0f32
     for j in first..first+total {
@@ -17,17 +17,17 @@ priv fn spread_lights(mut s: [f32], first: u64, total: u64, torches: u64, count:
     x /= total.to_f32()
     y /= total.to_f32()
     let gaps = [5000000.0f32; 500]
-    for carrier in torches..torches+count {
+    for carrier in lamps..lamps+count {
         let best = carrier
         let score = -5000000.0f32
         for j in first..first+total {
-            if j >= torches && j < carrier { continue }
+            if j >= lamps && j < carrier { continue }
             let i = slot(j)
             let dx = s[i] - x
             let dy = s[i + 1] - y
             let d2 = dx * dx + dy * dy
-            let gap = if carrier == torches { -d2 } else { std.f32.min(d2, gaps[j - first]) }
-            if carrier != torches { gaps[j - first] = gap }
+            let gap = if carrier == lamps { -d2 } else { std.f32.min(d2, gaps[j - first]) }
+            if carrier != lamps { gaps[j - first] = gap }
             if gap > score {
                 score = gap
                 best = j

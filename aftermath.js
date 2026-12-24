@@ -187,6 +187,7 @@ const {rememberInjury,drawAftermath,resetAftermath,airborne,blastPosition,drawAi
     for(const a of flights) {
       const f=a.flight,x=a.sx,y=a.sy;
       if(x< -40 || y< -40 || x>width+40 || y>height+150) continue;
+      if(state[54] && Scenery.hiddenAt(a.x,a.y,x,y-8)) continue;
       const age=tick-f.start, t=age/f.duration;
       if(t>=1) {
         // The first ground contact kicks loose snow, soil or sand outwards.

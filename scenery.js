@@ -5,7 +5,7 @@
 const Scenery = (() => {
   const images = new Map();
   const anchor = 112;
-  const active=[],visible=[];
+  const active=[],visible=[],walls=[];
   let items=[];
 
   function layout(winter) {
@@ -148,17 +148,18 @@ const Scenery = (() => {
     ['#b48267','#894a36','#56382f'], ['#cfc5ab','#a69d84','#635c53'],
     ['#959889','#697772','#49524c'], ['#c09177','#9d5941','#633930']
   ];
-  const heights=[42,38,44,31,29,46,32,39], peaks=[13,14,0,11,10,0,12,16];
+  const heights=[44,42,46,39,40,46,40,42], peaks=[13,14,0,11,10,0,12,16];
   const cityPlot=kind=>kind==='block' || kind==='ruins';
   function dimensions(kind,variant,portrait=false) {
     const size=cityPlot(kind)?[78,62,heights[variant]]:
-      kind==='house'?(variant?[64,51,38]:[82,60,29]):
-      kind==='hall'?[111,55,34]:kind==='shed'?[69,41,24]:null;
+      kind==='house'?(variant?[64,51,41]:[82,60,29]):
+      kind==='hall'?[111,55,42]:kind==='shed'?[69,41,24]:null;
     return portrait && size ? [size[1],size[0],size[2]] : size;
   }
 
   function prepare(state,winter) {
     active.length=0;
+    walls.length=0;
     items=winter || state[33] || isCity()?layout(winter):[];
     state.fill(0,structuresAt,structuresAt+400*structureStride);
     for(const obj of items) {
@@ -179,7 +180,7 @@ const Scenery = (() => {
   }
 
   function eligible(kind,type) {
-    return [1,3,4,6,9,17,19].includes(kind) || ((type===4 || type===5) && [0,12,18].includes(kind));
+    return [0,1,3,4,6,9,12,17,19].includes(kind) || ((type===4 || type===5) && kind===18);
   }
 
   // Portrait rotates the camera past the street corner. The long and
@@ -188,21 +189,25 @@ const Scenery = (() => {
     return portrait ? .963*Math.sqrt(.75)-.27*.5 : Math.sqrt(.75);
   }
 
-  // Match the same front plane used in facade(). A hall leaves its two
-  // outermost windows empty. Portrait mode changes the wall's projection.
+  // As in quarters.blood, even slots in two-storey houses, halls and
+  // city blocks occupy the upper floor. Never change floors on rotation.
+  const upstairs=(obj,n)=>!(n&1) &&
+    (obj.kind==='block' || obj.kind==='hall' || (obj.kind==='house' && obj.variant!==0));
+  const frontWindow=(obj,n,portrait)=>obj.kind==='block'?n<2:!portrait;
   function windowCenter(obj,n,portrait) {
     const [w,d]=dimensions(obj.kind,obj.variant,portrait);
     const c=angle(portrait),s=Math.sqrt(1-c*c);
+    const height=upstairs(obj,n)?30:14;
     if(obj.kind==='block') {
       // Two apertures on each wall. The street door is in the middle.
       const u=n<2 ? w*(n? .28 : -.28) : w*.5;
-      const v=n<2 ? d*.5 : d*(n===2 ? .28 : -.28);
-      return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-14)];
+      const v=n<2 ? d*.5 : d*(n===2 ? -.28 : .28);
+      return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-height)];
     }
     const length=portrait?d:w, count=Math.floor(length/18);
     const along=length*((n+(count>4?1:0)+.5)/count-.5);
     const u=portrait?w/2:along,v=portrait?along:d/2;
-    return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-14)];
+    return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-height)];
   }
 
   // Project a particular opening even after the occupant ducks or leaves.
@@ -222,13 +227,13 @@ const Scenery = (() => {
   // Intersect a screen column with the footprint on each street axis,
   // then lift the back edge to the roof. Adjacent lots overlap in screen
   // space, so rectangular hit boxes alone can select the wrong house.
-  function insideBlock(obj,u,v,groundDepth=-Infinity) {
+  function insideBlock(obj,u,v) {
     const [w,d,h]=dimensions(obj.kind,obj.variant,portrait);
     const c=angle(portrait),s=Math.sqrt(1-c*c), pitch=portrait ? .66 : .5;
     const back=Math.max((-w/2-c*u)/s,(-d/2+s*u)/c);
     const front=Math.min((w/2-c*u)/s,(d/2+s*u)/c);
     const high=obj.kind==='ruins'?23:h+(obj.kind==='block'?peaks[obj.variant]:10);
-    return back<=front && groundDepth<=pitch*back && v>=pitch*back-high && v<=pitch*front+2;
+    return back<=front && v>=pitch*back-high && v<=pitch*front+2;
   }
 
   function pick(point,side) {
@@ -345,20 +350,24 @@ const Scenery = (() => {
           continue;
         }
         const count=Math.floor(length/18);
-        for(let n=0;n<count;n++) {
-          const x=length/count*(n+.5)-7, y=h-20;
+        if(h>=38) {
+          rect('#382c2459',0,h-23,length,2);
+          rect('#ead9b482',0,h-24,length,1);
+        }
+        for(let row=0;row<(h>=38?2:1);row++) for(let n=0;n<count;n++) {
+          const x=length/count*(n+.5)-7, y=h-20-row*16;
           rect('#272323',x,y,14,12);
           rect(winter?'#90a0b1':'#665448',x+1,y+2,12,5);
           rect(dark,x+6,y,1,12);
           rect(dark,x,y+5,14,1);
           rect('#dac295',x-1,y+12,16,1);
-          if(!n && variant) stroke('#956845',2,[x-1,y],[x+14,y+10]);
+          if(!n && variant && !row) stroke('#956845',2,[x-1,y],[x+14,y+10]);
         }
       }
       base();
     }
-    // Soot-streaked terraces, workshops and mills. Every lot has four
-    // ground-floor windows aligned with windowCenter in both projections.
+    // Soot-streaked terraces, workshops and mills. Firing positions
+    // alternate between the upper windows and the street-level shopfront.
     function block() {
       const [w,d,h]=dimensions(kind,variant,portrait);
       const x=-w/2,y=-d/2, wall=masonry[variant],peak=peaks[variant];
@@ -420,15 +429,12 @@ const Scenery = (() => {
         rect('#221c19a0',0,0,len,4);
         rect('#ddc4a878',1,2,2,h-2);
         rect('#41353089',len-4,2,3,h-2);
-        if(h>=36) {
-          const top=h-35;
-          rect('#31242580',0,h-22,len,2);
-          rect('#deb997aa',0,h-23,len,1);
-          for(let j=0;j<4;j++) pane(len*(j+.5)/4,top,factory?13:10,10,rand()<.08);
-          if(variant===5) {
-            rect('#453933',0,2,len,2);
-            for(let a=1;a<len-1;a+=6) rect('#af9b83',a,1,3,4);
-          }
+        rect('#31242580',0,h-22,len,2);
+        rect('#deb997aa',0,h-23,len,1);
+        for(const f of [.22,.5,.78]) pane(len*f,h-36,f===.5&&!factory?10:14,12,f===.5&&rand()<.27);
+        if(variant===5) {
+          rect('#453933',0,2,len,2);
+          for(let a=1;a<len-1;a+=6) rect('#af9b83',a,1,3,4);
         }
         for(const fraction of [.22,.78]) {
           const u=len*fraction;
@@ -773,54 +779,79 @@ const Scenery = (() => {
     else if(kind==='rubble'||kind==='stores') debris();
     else foliage();
     if((stage===1 || stage===2) && dimensions(kind,variant)) fractures();
+    if(stage<=2 && dimensions(kind,variant)) {
+      // Capture the actual silhouette once per sprite. An analytic box
+      // would hide troops above pitched roofs and beside a chimney.
+      const size=canvas.width, pixels=g.getImageData(0,0,size,size).data;
+      const top=canvas.top=new Int8Array(size).fill(anchor);
+      const bottom=canvas.bottom=new Int8Array(size).fill(-anchor);
+      for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
+        if(pixels[4*(y*size+x)+3]<172) continue;
+        if(top[x]===anchor) top[x]=y-anchor;
+        bottom[x]=y-anchor;
+      }
+    }
     return canvas;
   }
 
   // Extents are half width, height above origin and depth below origin.
   const bounds={
-    block:[49,76,26], ruins:[49,56,26],
-    house:[47,53,14], hall:[60,58,18], shed:[39,52,14], rubble:[32,21,8],
+    block:[51,88,34], ruins:[49,56,26],
+    house:[52,72,32], hall:[63,78,40], shed:[42,56,26], rubble:[32,21,8],
     stores:[16,14,6], date:[21,69,1], fir:[15,55,2], bare:[20,50,1], pole:[6,50,1]
   };
-  function opacity(obj,x,y,live) {
-    const [width,above,below]=bounds[obj.kind];
-    const wall=obj.p && state[obj.p]===3;
-    // Find the vertical fade band in the pre-sorted list of visible troops.
+  // Use ground depth first, then the rendered silhouette, since a high
+  // dune can lift a soldier above the roof. A soldier who enters a wall's
+  // shadow disappears completely, including when followed or selected.
+  function screenedBy(obj,x,y,sx,sy,feet=0) {
+    const column=anchor+Math.round(sx)-obj.sx;
+    if(column<0 || column>=anchor*2) return false;
+    const image=obj.image, v=sy-obj.sy;
+    if(v+feet<image.top[column] || v>image.bottom[column]) return false;
+    const depth=portrait?((obj.x-x)*.963+(y-obj.y)*.27)*.66:(y-obj.y)*.5;
+    return depth<=image.bottom[column];
+  }
+  function hiddenAt(x,y,sx,sy) {
+    for(const obj of walls) {
+      if(Math.abs(sx-obj.sx)>66 || Math.abs(sy-obj.sy)>anchor) continue;
+      if(screenedBy(obj,x,y,sx,sy)) return true;
+    }
+    return false;
+  }
+  // The visible troop list is sorted by foot position. Limit each
+  // object's tests to troops within its vertical span.
+  function firstRow(live,y) {
     let lo=0, hi=live.length;
     while(lo<hi) {
       const mid=(lo+hi)>>>1;
-      if(live[mid].sy<=y+9-above-18) lo=mid+1;
+      if(live[mid].sy<y) lo=mid+1;
       else hi=mid;
     }
-    let gap=18, reveal=false;
-    obj.occluding=false;
-    for(let i=lo;i<live.length;i++) {
+    return lo;
+  }
+  function conceal(obj,live) {
+    walls.push(obj);
+    const [width,above,below]=bounds[obj.kind];
+    for(let i=firstRow(live,obj.sy-above);i<live.length;i++) {
+      const a=live[i];
+      if(a.sy>obj.sy+below+9) break;
+      if(a.occluded || Math.abs(a.sx-obj.sx)>width) continue;
+      a.occluded=screenedBy(obj,a.x,a.y,a.sx,a.sy-9,9);
+    }
+  }
+  function opacity(obj,live) {
+    const {sx:x,sy:y}=obj;
+    const [width,above,below]=bounds[obj.kind];
+    let gap=18;
+    for(let i=firstRow(live,y+9-above-gap);i<live.length;i++) {
       const a=live[i];
       const dy=a.sy-9-y;
       if(dy>=below+gap) break;
+      if(a.occluded) continue;
       const dx=Math.abs(a.sx-x)-width;
       if(dx>gap) continue;
-      if(wall && dx<=0) {
-        // A model on the near pavement may overlap the wall in screen
-        // space. Test its feet in world space and its torso against the
-        // projected facade so only troops on the far side fade.
-        const [,depth]=project(a.x-obj.x,a.y-obj.y);
-        if(insideBlock(obj,a.sx-x,dy,depth)) {
-          a.occluded=true;
-          obj.occluding=true;
-          if(a===Camera.target || selection.includes(a)) reveal=true;
-        }
-      }
       gap=Math.min(gap,Math.max(dx,dy-below,-dy-above));
-      if(gap<=0) {
-        if(!wall) break;
-        gap=0;
-      }
-    }
-    if(wall) {
-      if(reveal) return .44;
-      if(obj.occluding) return phase==='running' ? .92 : .71;
-      return 1;
+      if(gap<=0) break;
     }
     const min=cityPlot(obj.kind) ? (obj.occupants?.length ? .89 : .62)
       : obj.p ? (obj.occupants.length ? .83 : .48) : .26;
@@ -828,6 +859,40 @@ const Scenery = (() => {
   }
 
   const insignia=[['#294363','#689fcb','#b1dcff'],['#752d23','#d75b3c','#ffb188']];
+  // The entrance opens as a soldier crosses the threshold. Inside, show
+  // light passing behind the panes on the way to or from the upper floor.
+  function passage(g,obj,a,tick,phase,floor) {
+    const [w,d]=dimensions(obj.kind,obj.variant,portrait);
+    const c=angle(portrait),s=Math.sqrt(1-c*c),pitch=portrait ? .66 : .5;
+    const first=obj.kind==='block' ? a.window<2 : portrait;
+    const age=tick-state[a.post+3];
+    g.save();
+    if(phase===1 || phase===4) {
+      if(first) g.setTransform(c,pitch*s,0,1,obj.sx-s*d/2,obj.sy+pitch*c*d/2);
+      else g.setTransform(-s,pitch*c,0,1,obj.sx+c*w/2,obj.sy+pitch*s*w/2);
+      const leavingStairs=phase===4 && upstairs(obj,a.window);
+      const k=reduceMotion?1:Math.max(0,Math.min(1,(leavingStairs?age-18:age)/4));
+      g.fillStyle='#171618';
+      g.fillRect(-5,-17,10,17);
+      g.fillStyle='#c68039';
+      g.fillRect(-4,-15,1+7*k,14);
+      g.fillStyle='#4e3e32';
+      g.fillRect(-4,-14,1+7*k,12);
+      g.fillStyle='#e8b777';
+      g.fillRect(-4,-2,1+7*k,2);
+    } else {
+      // Do not obscure an existing firing position with the stair light.
+      const [u,v]=windowCenter(obj,a.window,portrait);
+      const rise=reduceMotion?1:Math.min(1,Math.max(0,floor-1));
+      const light=rise<.5?16:0;
+      g.translate(obj.sx+u,obj.sy+v+light);
+      g.globalAlpha=.26+.55*Math.abs(rise*2-1);
+      g.fillStyle='#fdad51';g.fillRect(-3,-4,6,8);
+      g.fillStyle='#ffe5a7';g.fillRect(-2,-3,4,5);
+      g.fillStyle='#3b2d25';g.fillRect(0,-4,1,8);g.fillRect(-3,-1,6,1);
+    }
+    g.restore();
+  }
   function garrison(g,obj,portrait,tick) {
     const {sx,sy,occupants}=obj;
     const flag=insignia[occupants[0].side];
@@ -846,6 +911,18 @@ const Scenery = (() => {
     g.fillRect(sx+4,roof-16,5,2);
     for(const a of occupants) {
       const [u,v]=windowCenter(obj,a.window,portrait);
+      const quarters=quartersAt+4*a.j, transit=state[quarters+1];
+      if(transit) {
+        passage(g,obj,a,tick,transit,state[quarters]);
+        continue;
+      }
+      // A nearer house can hide this window, even when the soldier is
+      // selected. Suppress rifle barrels and follow markers there too.
+      for(const other of walls) {
+        if(other.sy<=sy || other.sy>sy+112 || Math.abs(sx+u-other.sx)>64) continue;
+        if(screenedBy(other,obj.x,obj.y,sx+u,sy+v)) { a.occluded=true; break; }
+      }
+      if(a.occluded) continue;
       const age=tick-state[a.i+8];
       const recoil=!reduceMotion && age>=0 && age<3 ? 1 : 0;
       const throwing=a.throwAge>=0 && a.throwAge<10 && !(a.wound&1);
@@ -854,35 +931,47 @@ const Scenery = (() => {
       const block=(x,y,w,h,c)=>{ g.fillStyle=c; g.fillRect(x,y,w,h); };
       g.save();
       g.translate(sx+u,sy+v);
+      // Clip each helmet and torso to its opening, including narrow
+      // side walls. Only a gun barrel or the throwing arm can protrude.
+      const c=angle(portrait),s=Math.sqrt(1-c*c),pitch=portrait ? .66 : .5;
+      const front=frontWindow(obj,a.window,portrait);
+      const dx=7*(front?c:s),dy=7*pitch*(front?s:-c);
+      g.save();
+      g.beginPath();
+      g.moveTo(-dx,-dy-6);g.lineTo(dx,dy-6);
+      g.lineTo(dx,dy+6);g.lineTo(-dx,-dy+6);
+      g.closePath();g.clip();
       g.scale(a.dir,1);
-      block(-6,-6,12,12,'#161315');
+      block(-8,-10,16,20,'#161315');
       // Peek over the sill. The end of the barrel coincides with windowAt.
       g.translate(-recoil,duck?3:0);
       block(-4,1,8,duck?2:5,color[0]);
       block(-4,1,3,duck?2:4,color[1]);
       block(-2,-3,5,4,'#b18360');
       block(2,-2,1,2,'#f9c992');
-      block(-3,-5,6,3,color[1]);
-      block(-2,-5,4,1,color[2]);
-      block(-4,-3,8,1,'#242526');
+      block(-3,-5,6,3,'#595c52');
+      block(-2,-5,4,1,'#a7a28b');
+      block(-4,-3,8,1,'#282a29');
+      block(-3,-2,2,2,color[1]);
+      if(a.kind===12 && !duck) {
+        block(1,1,3,4,'#ee913b');block(2,1,1,3,'#fff5b2');
+      }
+      g.restore();
+      g.scale(a.dir,1);
+      g.translate(-recoil,0);
       if(throwing) {
         const lift=Math.round(5-a.throwAge*.82);
         block(1,-1,5,3,color[1]);
         block(4,-lift-1,3,lift+3,'#473326');
         block(5,-lift-2,3,3,'#e3bd91');
-      } else if(!duck && (a.kind===6 || a.kind===9)) {
-        block(0,1,8,2,'#644739');
-        block(6,0,4,4,a.kind===6?'#84e5ff':'#ff9a42');
-        block(7,1,2,2,'#fff6c5');
-      } else if(!duck && (a.kind===1 || a.kind===4)) {
-        block(0,1,9,1,'#d7b171');
-        block(6,-1,1,6,'#b2743d');
-        block(5,-3,1,2,'#efca88');
-        block(5,5,1,2,'#efca88');
-      } else if(!duck) {
-        block(0,1,9,2,'#171818');
-        block(1,1,6,1,'#a19d88');
+      } else if(!duck && a.kind!==12) {
+        const tube=a.kind===9;
+        block(0,tube?0:1,9,tube?4:2,'#171818');
+        block(1,tube?0:1,7,tube?2:1,tube?'#747661':'#a19d88');
         block(2,2,2,2,'#ba8862');
+        if(a.kind===1) block(1,-1,4,2,'#222423');
+        if(a.kind===6) block(4,2,2,3,'#675338');
+        if(a.kind===4) block(8,0,2,3,'#3f4142');
         if(recoil) {
           block(8,1,4,2,'#ffbc50');
           block(9,0,2,4,'#ffffbb');
@@ -898,7 +987,7 @@ const Scenery = (() => {
     const [w,h,foot]=bounds[obj.kind];
     const team=state[p+9], vacancies=state[p+4]-state[p+8];
     g.globalAlpha=1;
-    if(soldier && (obj.x>0)===!!soldier.side && eligible(soldier.kind,state[p]) &&
+    if(soldier && !soldier.occluded && (obj.x>0)===!!soldier.side && eligible(soldier.kind,state[p]) &&
         vacancies>0 && (!team || team===soldier.side+1)) {
       for(const sign of [-1,1]) {
         const left=x+sign*w;
@@ -913,7 +1002,7 @@ const Scenery = (() => {
         }
       }
     }
-    const inspect=phase==='paused' && state[p]===3 && (obj.occluding || obj.occupants.length);
+    const inspect=phase==='paused' && state[p]===3 && obj.occupants.length;
     if(hp>0 && (inspect || (hp<1 && (phase==='paused' || tick-state[p+6]<40)))) {
       const top=y-h-(obj.occupants.length && state[p]===3 ? 19 : 6);
       g.fillStyle='#181511';
@@ -1014,14 +1103,16 @@ const Scenery = (() => {
   }
 
   function draw(ctx,state,winter,portrait,fxTick,live) {
+    walls.length=0;
     if(!items.length) return;
     visible.length=0;
-    for(const a of live) a.occluded=false;
     const {width,height}=ctx.canvas;
     const soldier=phase==='setup' && selection.length===1?selection[0]:phase==='paused'?Camera.target:null;
     for(const obj of active) obj.occupants.length=0;
     for(const a of actors) {
+      a.occluded=false;
       if(!a.shelter || state[a.i+2]<=0) continue;
+      if(state[a.shelter]===3 && state[quartersAt+4*a.j+1]) a.occluded=true;
       active[(a.shelter-structuresAt)/structureStride].occupants.push(a);
     }
     ctx.save();
@@ -1039,7 +1130,13 @@ const Scenery = (() => {
       const stage=fallen?3:hp===1?0:hp>.46?1:2;
       obj.image=sprite(obj,winter,portrait,stage);
       obj.hp=hp;
-      obj.brightness=fallen?1:opacity(obj,x,y,live);
+      if(p && state[p]===3 && !fallen) conceal(obj,live);
+    }
+    // Work out which models are behind walls before fading any canopy
+    // or ruins. Fading foliage can give away a completely hidden soldier.
+    for(const obj of visible) {
+      const p=obj.p;
+      obj.brightness=p && (state[p]===3 || state[p+7]>0)?1:opacity(obj,live);
       if(!p && cityPlot(obj.kind)) {
         const edge=Math.max(Math.abs(obj.x)-fieldX,Math.abs(obj.y)-fieldY);
         obj.brightness*=Math.max(0,1-edge/540);
@@ -1087,5 +1184,5 @@ const Scenery = (() => {
     }
     ctx.restore();
   }
-  return {prepare,eligible,pick,windowAt,aperture,draw,lights};
+  return {prepare,eligible,pick,windowAt,aperture,hiddenAt,draw,lights};
 })();

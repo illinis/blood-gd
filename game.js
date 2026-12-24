@@ -4,22 +4,26 @@ const all = selector => [...document.querySelectorAll(selector)];
 const canvas = $('#field'), ctx = canvas.getContext('2d');
 const guide = $('#guide'), start = $('#start');
 const types = [
-  ['Guards','Shielded · anti-cavalry'], ['Bowmen','Long-range arrows'], ['Lancers','Charge enemy archers'],
-  ['Riflemen','Bolt-action rifles'], ['Crossbows','Armour-piercing bolts'], ['Dragoons','Mounted riflemen'],
-  ['Storm mages','Lightning vs. machines'], ['Dire wolves','Fast melee attacks'], ['Tanks','Armoured machine guns'],
-  ['Fire mages','Flames vs. beasts'], ['Rune golems','Heavy melee strikes'], ['Walkers','Mobile twin guns'],
-  ['Torchbearers','Light the way at night'], ['Dune scorpions','Armoured pincers'],
-  ['Rail crawlers','Long-range railguns'], ['Sand wyrms','Massive jaws'], ['Pulse sentries','Rapid beam fire'],
-  ['Generals','Direct and rally troops'], ['Mortars','Indirect area fire'], ['Field medics','Treat two wounds each']
+  ['Assault infantry','Submachine guns · short bursts'], ['Marksmen','Scoped rifles · long range'],
+  ['Mounted scouts','Fast patrols · carbines'], ['Riflemen','Bolt-action service rifles'],
+  ['AT riflemen','Anti-tank rifles · light armour'], ['Mounted rifles','Cavalry · service rifles'],
+  ['Machine gunners','Suppressive light machine guns'], ['Motorcycles','Sidecar machine guns'],
+  ['Medium tanks','Tank guns · break through walls'], ['Bazooka teams','Anti-tank rockets'],
+  ['Heavy tanks','Heavy guns · thick armour'], ['Light tanks','Fast tracks · light cannon'],
+  ['Signalmen','Signal lamps · pistols'], ['Armoured cars','Wheeled reconnaissance'],
+  ['Tank destroyers','Long-range anti-tank guns'], ['Assault guns','Heavy guns · demolish walls'],
+  ['Half-tracks','Mobile machine guns'], ['Officers','Direct advances and rallies'],
+  ['Mortars','Indirect fire over buildings'], ['Field medics','Treat two wounded soldiers']
 ];
 const groups = [
-  ['Infantry',3,0,12], ['Archers',1,4], ['Cavalry',2,5],
-  ['Mages',6,9], ['Beasts',7,10,13,15], ['Machines',8,11,14,16], ['Support',17,18,19]
+  ['Infantry',3,0,12], ['Gunners',1,6], ['Cavalry',2,5], ['Anti-tank',4,9],
+  ['Recon',7,13,16], ['Armour',8,10,11,14,15], ['Support',17,18,19]
 ];
-const defaults = [5,4,4,6,2,2,2,3,1,2,1,1,5,2,1,1,1,1,2,2];
+const defaults = [6,3,2,12,2,1,3,1,1,1,1,1,5,1,1,1,1,1,2,2];
 const kindsPerArmy=types.length, armyLimit=500, fieldX=1830, fieldY=858;
-const bigKinds=new Set([2,5,8,10,11,13,14,15,16]);
-const metalKinds=new Set([8,10,11,14,16]);
+const metalKinds=new Set([7,8,10,11,13,14,15,16]);
+const bigKinds=new Set([2,5,...metalKinds]);
+const cannonKinds=new Set([8,10,11,14,15]);
 const largeUnit=k=>bigKinds.has(k);
 const mechanical=k=>metalKinds.has(k);
 const roster = [...defaults,...defaults];
@@ -32,7 +36,8 @@ const countsAt=60, header=100, stride=24, worksAt=24100, minesAt=24136;
 const shellsAt=63538, behaviorAt=67538, structuresAt=108858, structureStride=10;
 const postsAt=74538, impulseAt=78538, membersAt=82538;
 const squadsAt=84538, squadStride=24, smokeAt=108538, smokeStride=10, smokeSlots=32;
-const impactsAt=structuresAt+400*structureStride, maneuversAt=impactsAt+4000, lengthInFloats=maneuversAt+4000;
+const impactsAt=structuresAt+400*structureStride, maneuversAt=impactsAt+4000;
+const quartersAt=maneuversAt+4000, lengthInFloats=quartersAt+4000;
 const orders=['No command','Advance','Flank','Rally'];
 const slot = j => header+j*stride;
 const rate = 30;
@@ -49,9 +54,6 @@ let api, ptr, state, phase='setup', speed=1, elapsed=0, lastTime=0;
 let cx, cy, portrait, displayTime=0, sounds=false, audio;
 let endTime=0;
 const dust = [], actors = [];
-const lunges=new Set([0,2,7,10,13,15]);
-const ranged=new Set([1,3,4,5,6,8,9,11,14,16,17,19]);
-const tracerKinds=new Set([3,5,6,8,11,14,16,17,19]);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function loadBattle() {
@@ -232,7 +234,7 @@ function step() {
     // Reload below the lip of a trench, sandbag wall or broken masonry.
     const cover=state[i+14], lowCover=cover===1 || cover===2 || cover===5;
     actor.cowering=actor.status===0 && (tick<state[actor.brain+1] ||
-      (lowCover && !largeUnit(kind) && ranged.has(kind) && !actor.moving && tick-state[i+8]>8 && state[i+6]>5) ||
+      (lowCover && !largeUnit(kind) && !actor.moving && tick-state[i+8]>8 && state[i+6]>5) ||
       (kind===19 && tick-state[actor.brain+3]<15));
     if (tick===state[i+9] && state[i+16]!==5) {
       hit=true;
@@ -242,7 +244,7 @@ function step() {
       }
     }
     if (state[i+2]<=0) continue;
-    if (state[i+8]===tick && ranged.has(kind)) {
+    if (state[i+8]===tick) {
       shot=true;
       actor.aim=state[i+7];
     }
@@ -288,88 +290,49 @@ function impactPoint(a) {
   return {sx:cx+x,sy:cy+y-lift};
 }
 
-function arrow(actor,tick) {
-  const {i,kind}=actor;
-  if (!state[i+11]) return;
-  const target=state[i+11]<0 ? impactPoint(actor) : actors[state[i+11]-1];
-  const [sx,sy]=actor.muzzle || [actor.sx,actor.sy-10];
-  const dx=target.sx-sx, dy=target.sy-10-sy;
-  const p=(tick-state[i+8])/10;
-  const arc=kind===4?24:100;
-  const ax=sx+dx*p, ay=sy+dy*p-arc*p*(1-p);
-  if(ax< -16 || ay< -16 || ax>canvas.width+16 || ay>canvas.height+16) return;
-  const angle=Math.atan2(dy-arc*(1-2*p),dx);
-  const c=Math.cos(angle),s=Math.sin(angle);
-  if(kind===9) {
-    for(let n=5;n>=0;n--) {
-      const d=n<2?4:2;
-      ctx.fillStyle=n===0?'#fff6ae':n<3?'#fd9524':'#cc3821';
-      ctx.fillRect(Math.round(ax-c*n*2),Math.round(ay-s*n*2),d,d);
-    }
-    return;
-  }
-  for(let n=-6;n<=1;n++){
-    ctx.fillStyle=n===1?'#fff5cc':n===0?'#413744':n<=-5?'#ffce75':'#4a271d';
-    ctx.fillRect(Math.round(ax+c*n),Math.round(ay+s*n),2,2);
+function rocket(a,tick) {
+  const i=a.i, flight=state[i+11];
+  if(!flight) return;
+  const target=flight<0?impactPoint(a):actors[flight-1];
+  const [sx,sy]=a.muzzle || Troops.muzzle(a);
+  const dx=target.sx-sx,dy=target.sy-10-sy;
+  const progress=(tick-state[i+8])/10;
+  if(!progress) Ordnance.muzzle(ctx,sx,sy,true);
+  for(let k=5;k>=0;k--) {
+    const t=Math.max(0,progress-.028*k);
+    const x=Math.round(sx+t*dx),y=Math.round(sy+t*dy-8*t*(1-t));
+    ctx.fillStyle=k>1?'#d8d4c580':k?'#ffb353':'#383636';
+    ctx.fillRect(x-1,y-1,k>1?3:2,2);
   }
 }
 
 function tracer(a,tick) {
-  if(a.aim===undefined || state[a.i+11]) return;
-  const age=tick-state[a.i+8], magic=a.kind===6;
-  const rail=a.kind===14, pulse=a.kind===16;
-  if(age>(magic?5:rail?4:2) || !tracerKinds.has(a.kind)) return;
+  const age=tick-state[a.i+8];
+  if(a.aim===undefined || age>2 || a.kind===9 || a.kind===18) return;
   const target=state[a.impact]===state[a.i+8]?impactPoint(a):actors[a.aim];
-  if(!target) return;
+  if(!target || target.occluded) return;
   if(Math.max(a.sx,target.sx)<-32 || Math.min(a.sx,target.sx)>canvas.width+32 ||
      Math.max(a.sy,target.sy)<-32 || Math.min(a.sy,target.sy)>canvas.height+32) return;
   const miss=state[a.i+17]===state[a.i+8];
-  const [sx,sy]=a.muzzle || [a.sx+a.dir*10,a.sy-12];
+  const cannon=cannonKinds.has(a.kind);
+  const [sx,sy]=a.muzzle || Troops.muzzle(a);
   const dx=target.sx-sx, dy=target.sy-sy-10+(miss?24:0);
-  if(rail || pulse) {
-    ctx.save();
-    ctx.globalCompositeOperation='lighter';
-    ctx.globalAlpha=1-age/(rail?5:3);
-    ctx.beginPath();
-    ctx.moveTo(sx,sy);
-    ctx.lineTo(sx+dx,sy+dy);
-    ctx.lineWidth=rail?5:3;
-    ctx.strokeStyle=rail?'#5bd8ff41':'#ff602042';
-    ctx.stroke();
-    ctx.lineWidth=1;
-    ctx.strokeStyle=rail?'#bcf4ff':'#ffb76c';
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-  if(!magic) {
-    // A short streak crosses the intervening ground over three ticks.
-    const from=age/3, to=from+.30;
-    ctx.save();
-    ctx.globalCompositeOperation='lighter';
-    if(age===0) Ordnance.muzzle(ctx,sx,sy,a.kind===8 || a.kind===11);
-    ctx.beginPath();
-    ctx.moveTo(sx+from*dx,sy+from*dy);
-    ctx.lineTo(sx+to*dx,sy+to*dy);
-    ctx.lineWidth=3;
-    ctx.strokeStyle='#ff78132e';
-    ctx.stroke();
-    ctx.lineWidth=1;
-    ctx.strokeStyle='#ffc16ed6';
-    ctx.stroke();
-    ctx.fillStyle='#fff3ba';
-    ctx.fillRect(Math.round(sx+to*dx),Math.round(sy+to*dy),2,1);
-    ctx.restore();
-    return;
-  }
-  const n=Math.ceil(Math.hypot(dx,dy));
-  for (let i=0;i<n;i++) {
-    const p=i/n;
-    const noise=Math.sin(i*.48+tick)*Math.sin(p*3.14)*4;
-    const x=Math.round(sx+dx*p+noise),y=Math.round(sy+dy*p+noise);
-    ctx.fillStyle='#1ab7ff73'; ctx.fillRect(x-1,y-1,3,3);
-    ctx.fillStyle='#d7ffff'; ctx.fillRect(x,y,2,1);
-  }
+  const from=age/3, to=from+.30;
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  if(age===0) Ordnance.muzzle(ctx,sx,sy,cannon);
+  ctx.beginPath();
+  ctx.moveTo(sx+from*dx,sy+from*dy);
+  ctx.lineTo(sx+to*dx,sy+to*dy);
+  ctx.lineWidth=cannon?4:2;
+  ctx.strokeStyle='#ff78132e';
+  ctx.stroke();
+  ctx.lineWidth=1;
+  ctx.strokeStyle=cannon?'#ffeaba':'#ffc16ed6';
+  ctx.stroke();
+  ctx.fillStyle='#fff3ba';
+  ctx.fillRect(Math.round(sx+to*dx),Math.round(sy+to*dy),2,1);
+  ctx.restore();
 }
 
 // A retinue of a thousand units shares two contact-shadow sprites.
@@ -435,7 +398,7 @@ function markSquad(tracked) {
   if(!q) return;
   for(let n=0;n<5 && state[q+n];n++) {
     const a=actors[state[q+n]-1];
-    if(a===tracked || state[a.i+2]<=0) continue;
+    if(a.occluded || a===tracked || state[a.i+2]<=0) continue;
     const x=a.sx, y=a.sy-(a.muzzle?20:a.status===2?16:a.kind===12?34:27);
     const lead=state[q+5]===a.j+1;
     for(let k=0;k<=(lead?1:0);k++) {
@@ -463,6 +426,7 @@ function draw() {
   Ordnance.ground(ctx,fxTick);
   if(state[55]) SquadFX.ground(ctx,fxTick);
   Cover.draw(ctx,state,screenAt,ghost?.type===3?null:ghost);
+  drawAftermath(fxTick);
   if(state[33] || snow || state[55]) Scenery.draw(ctx,state,snow,portrait,fxTick,live);
   if(ghost?.type===3) drawMinePreview(ghost);
   if(state[36]) {
@@ -471,7 +435,6 @@ function draw() {
     ctx.fillRect(0,0,canvas.width,canvas.height);
     if(state[55]) Scenery.lights(ctx);
   }
-  drawAftermath(fxTick);
   const clock=reduceMotion?0:displayTime;
   Lighting.prepare(live,clock,state[36],state,portrait);
   Lighting.ground(ctx);
@@ -488,29 +451,27 @@ function draw() {
       Art.banner(ctx,x,y,t,clock+t*.1);
     }
   }
-  const tracked=Camera.target;
+  const tracked=Camera.target?.occluded?null:Camera.target;
   for (const a of live) {
     const {i,side,kind,dir,view}=a;
     const {sx:x,sy:y}=a;
-    if(x< -40 || y< -16 || x>width+40 || y>height+52) continue;
+    if(a.occluded || x< -40 || y< -16 || x>width+40 || y>height+52) continue;
     const swing=fxTick-state[i+8], struck=fxTick-state[i+9];
     const crawling=a.status===2, attacking=swing<7 && a.status===0;
     const gait=a.moving && phase!=='finished'?1+Math.floor((tick+i)/(crawling?6:a.status===1?2:4))%4:0;
     const bob=!gait && !crawling && Math.sin(clock*2+i*.37)>.56 ? 1:0;
     const sprite=Troops.pose(side,kind,gait,attacking,view,a.wound,crawling,a.cowering,a.throwAge);
-    const jump=attacking && lunges.has(kind) ? Math.round(Math.sin(swing*.5)*3):0;
     // Fade a foreground model only where it would hide the tracked soldier.
     if(tracked && a!==tracked && y>=tracked.sy && y-tracked.sy<20 && Math.abs(x-tracked.sx)<16) ctx.globalAlpha=.36;
     else if (struck<3) ctx.globalAlpha=.62;
-    if(a.occluded && a!==tracked && !selection.includes(a)) ctx.globalAlpha*=phase==='setup' || phase==='paused' ? .68 : .42;
     const model=Lighting.lit(sprite,a);
-    if(dir===1) Troops.draw(ctx,model,x+jump,y-bob);
+    if(dir===1) Troops.draw(ctx,model,x,y-bob);
     else {
-      ctx.setTransform(-1,0,0,1,x-jump,y-bob);
+      ctx.setTransform(-1,0,0,1,x,y-bob);
       Troops.draw(ctx,model);
       ctx.resetTransform();
     }
-    if(tracked || struck<3 || a.occluded) ctx.globalAlpha=1;
+    if(tracked || struck<3) ctx.globalAlpha=1;
     const aid=fxTick-state[a.brain+4];
     if(aid>=0 && aid<22 && phase!=='setup') {
       const y0=y-28-Math.floor(aid*.55);
@@ -528,8 +489,8 @@ function draw() {
   Lighting.glow(ctx);
   drawAirborne(fxTick);
   if(state[55]) SquadFX.draw(ctx,fxTick);
-  if(Camera.target) {
-    const a=Camera.target, x=a.sx;
+  if(tracked) {
+    const a=tracked, x=a.sx;
     markSquad(a);
     const h=a.sy-(a.status===2?15:largeUnit(a.kind) || a.kind===12?34:27);
     drawCondition(a,h-1);
@@ -539,7 +500,7 @@ function draw() {
   }
   // Keep the selected troop visible even when another sprite covers its feet.
   if(phase==='setup' && Squads.placing) Squads.drawPlacement();
-  else if(phase==='setup' && selection.length===1) {
+  else if(phase==='setup' && selection.length===1 && !selection[0].occluded) {
     const a=selection[0], top=a.sy-([0,1,3,4,7].includes(a.kind)?32:40);
     for(let row=4;row>=0;row--) {
       ctx.fillStyle='#2b1c12';
@@ -549,8 +510,8 @@ function draw() {
     }
   }
   for(const a of actors) {
-    if(fxTick-state[a.i+8]<10) arrow(a,fxTick);
-    if(fxTick-state[a.i+8]<=5) tracer(a,fxTick);
+    if(!a.occluded && a.kind===9 && fxTick-state[a.i+8]<10) rocket(a,fxTick);
+    if(!a.occluded && fxTick-state[a.i+8]<=2) tracer(a,fxTick);
     const age=fxTick-state[a.impact];
     if(state[a.impact]>0 && age>=0 && age<16) Ordnance.wallStrike(ctx,a,age);
   }
@@ -559,6 +520,7 @@ function draw() {
     const dt=fxTick-p.t;
     if(dt>13) continue;
     const [x,y]=screenAt(p.x,p.y);
+    if(state[54] && Scenery.hiddenAt(p.x,p.y,x,y-9)) continue;
     ctx.fillStyle=p.color;
     ctx.fillRect(Math.round(x+dt*p.dx),Math.round(y-11+dt*p.dy+.12*dt*dt),dt<7?2:1,2);
   }

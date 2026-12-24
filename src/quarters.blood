@@ -1,0 +1,97 @@
+namespace skirmish
+
+// Floor, movement phase and the two components of the planned exit.
+// Reserve the window for the whole visit, including the stair journeys.
+priv fn quarters(j: u64) -> u64 { 120858 + 4 * j }
+
+priv fn upper_window(radius: f32, window: u64) -> bool {
+    // Keep this in step with the paired windows in scenery.js. The city
+    // blocks, tall adobe houses and winter depots have a second storey.
+    (radius == 38.0 || radius == 33.0 || radius == 42.0) && window % 2 == 0
+}
+
+priv fn inside_transfer(s: [f32], j: u64) -> bool { s[quarters(j) + 1] != 0.0 }
+
+priv fn clear_quarters(mut s: [f32], j: u64) {
+    let q = quarters(j)
+    for k in q..q+4 { s[k] = 0.0 }
+}
+
+// Pre-positioned defenders are already at their windows. Moving soldiers
+// first cross the threshold and cannot fire until they reach their post.
+priv fn enter_quarters(mut s: [f32], j: u64, p: u64, deployed: bool) {
+    let q = quarters(j)
+    let h = post(j)
+    let upper = upper_window(s[p + 3], s[h + 1].to_u64())
+    s[q] = if deployed && upper { 2.0f32 } else { 1.0f32 }
+    s[q + 1] = if deployed { 0.0f32 } else { 1.0f32 }
+    s[q + 2] = 0.0
+    s[q + 3] = 0.0
+    if !deployed { s[slot(j) + 7] = -1.0 }
+}
+
+// Update before targeting so both sides see the same open windows.
+priv fn stair_tick(mut s: [f32], j: u64, p: u64) {
+    let q = quarters(j)
+    let h = post(j)
+    let phase = s[q + 1]
+    let age = s[26] - s[h + 3]
+    if phase == 1.0 && age >= 8.0 {
+        s[q + 1] = if upper_window(s[p + 3], s[h + 1].to_u64()) { 2.0f32 } else { 0.0f32 }
+        if s[q + 1] == 0.0 { s[h + 3] = s[26] }
+    } else if phase == 2.0 {
+        s[q] = 1.0f32 + (age - 8.0f32) / 18.0f32
+        if age >= 26.0 {
+            s[q] = 2.0
+            s[q + 1] = 0.0
+            s[h + 3] = s[26]
+        }
+    } else if phase == 3.0 {
+        s[q] = 2.0f32 - age / 18.0f32
+        if age >= 18.0 {
+            s[q] = 1.0
+            s[q + 1] = 4.0
+        }
+    }
+}
+
+// Phases 1..4 are entering, climbing, descending and crossing the ground
+// floor to leave. Only the last phase can carry a soldier out of the house.
+priv fn interior_step(mut s: [f32], j: u64, mut motion: [f32]) {
+    let q = quarters(j)
+    let i = slot(j)
+    let h = post(j)
+    let p = structure(s[h].to_u64() - 1)
+    if s[p + 5] <= 0.0 || in_flight(s, j) { return }
+    let dx = motion[j * 2]
+    let dy = motion[j * 2 + 1]
+    let pace = if (s[i + 13].to_u32() & 2u32) != 0 { 0.42f32 } else { 0.95f32 }
+    if s[q + 1] == 0.0 {
+        if dx == 0.0 && dy == 0.0 { return }
+        // Commit to the exit indicated by the movement order. An enemy
+        // slipping in and out of sight cannot strand us on the stairs.
+        let speed = pace / std.f32.sqrt(dx * dx + dy * dy)
+        s[q + 2] = dx * speed
+        s[q + 3] = dy * speed
+        s[q + 1] = if s[q] == 2.0 { 3.0f32 } else { 4.0f32 }
+        s[h + 3] = s[26]
+        s[i + 7] = -1.0
+    }
+    if s[q + 1] == 1.0 {
+        // Step away from the exterior wall towards the stairwell.
+        dx = s[p + 1] - s[i]
+        dy = s[p + 2] - s[i + 1]
+        let scale = pace / std.f32.max(1.0f32, std.f32.sqrt(dx * dx + dy * dy))
+        motion[j * 2] = dx * scale
+        motion[j * 2 + 1] = dy * scale
+    } else if s[q + 1] == 4.0 {
+        // Edge lots may only have an exit on the playable side.
+        if std.f32.abs(s[i] + s[q + 2]) > 1830.0 { s[q + 2] = -s[q + 2] }
+        if std.f32.abs(s[i + 1] + s[q + 3]) > 858.0 { s[q + 3] = -s[q + 3] }
+        motion[j * 2] = s[q + 2]
+        motion[j * 2 + 1] = s[q + 3]
+    } else {
+        motion[j * 2] = 0.0
+        motion[j * 2 + 1] = 0.0
+    }
+}

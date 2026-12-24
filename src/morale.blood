@@ -1,15 +1,11 @@
 namespace skirmish
 
 priv fn machine(kind: u64) -> bool {
-    kind == 8 || kind == 11 || kind == 14 || kind == 16
-}
-
-priv fn mortal(kind: u64) -> bool {
-    !machine(kind) && kind != 10
+    kind == 7 || kind == 8 || kind == 10 || kind == 11 || (kind >= 13 && kind <= 16)
 }
 
 priv fn human(kind: u64) -> bool {
-    mortal(kind) && kind != 7 && kind != 13 && kind != 15
+    !machine(kind)
 }
 
 priv fn panic_duration(courage: f32) -> f32 { 35.0f32 + courage * 20.0f32 }
@@ -87,7 +83,7 @@ priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32], heads: [u32], l
         for row in 0..3u64 {
             let left = cell - 51 + row * 50
             for col in left..left+3 {
-                // The short sector list includes every general.
+                // The short sector list includes every officer.
                 let link = heads[1300 + col]
                 while link != 0 {
                     let k = slot(link.to_u64() - 1)
@@ -166,7 +162,7 @@ priv fn resolve(mut s: [f32], i: u64, j: u64) {
         }
         s[27 + team] -= 1.0
         s[i + 20] = s[26]
-    } else if mortal(kind) {
+    } else if human(kind) {
         let fraction = s[i + 2] / s[i + 3]
         let afraid = s[i + 16] == 1.0
         let sheltered = s[i + 14] > 0.0
@@ -179,7 +175,7 @@ priv fn resolve(mut s: [f32], i: u64, j: u64) {
         let pressure = if sheltered { 0.0f32 } else { s[35] * 0.0022f32 + dune * 0.008f32 }
         let shock = (damage / s[i + 3] + s[i + 21]) * (1.0f32 - support * 0.38f32)
         s[i + 12] = std.f32.clamp(s[i + 12] + pressure + shock - recovery, 0.0f32, 1.0f32)
-        if fraction <= 0.22 && human(kind) {
+        if fraction <= 0.22 {
             s[i + 16] = 2.0
         } else if afraid && (s[26] >= s[i + 15] || (support > 0.7 && s[26] + 22.0f32 >= s[i + 15])) {
             s[i + 16] = 0.0
@@ -188,7 +184,7 @@ priv fn resolve(mut s: [f32], i: u64, j: u64) {
             s[i + 16] = 1.0
             s[i + 15] = s[26] + panic_duration(s[i + 22])
             s[48] += 1.0
-        } else if !afraid && human(kind) && s[i + 21] >= 0.08 && s[26] - s[b + 1] > 36.0 {
+        } else if !afraid && s[i + 21] >= 0.08 && s[26] - s[b + 1] > 36.0 {
             // Short involuntary flinch at a near miss, a fallen comrade or
             // an explosion. The refractory interval prevents stun locks.
             let duration = (1.0f32 - s[i + 22]) * 21.0f32 * (1.0f32 - 0.6f32 * support)
