@@ -64,21 +64,22 @@ const Front=(()=>{
     if(portrait) ctx.setTransform(.27,-.963*.66,.963,.27*.66,x,y);
     else ctx.setTransform(1,0,0,.5,x,y);
     ctx.fillStyle=snowPattern;
-    ctx.fillRect(-6000,-6000,12000,12000);
+    ctx.fillRect(-12000,-12000,24000,24000);
     ctx.restore();
   }
 
-  // From the ridge down to the junction, then a narrower east-west spur.
+  // The main ridge road joins a pair of narrower supply routes.
   const routesXY=[
     t=>[85-.56*t+65*Math.sin(t/156+.2),t],
-    t=>[t,320+.28*t+55*Math.sin(t/137)]
+    t=>[t,320+.28*t+55*Math.sin(t/137)],
+    t=>[t,-408+.13*t+58*Math.sin(t/154+.7)]
   ];
   // The centerline, bends, wear and gaps use fixed seeds. Generate them
   // once so a moving dune only changes the grade and projected elevation.
   const roads=[];
-  function survey(center,main,winter) {
-    const rand=noise(main?124:754), points=[], lines=[];
-    const width=main?24:15, end=winter?5000:1200;
+  function survey(center,id,winter) {
+    const main=id===0, rand=noise([124,754,911][id]), points=[], lines=[];
+    const width=main?24:15, end=winter?7600:main?1800:2400;
     for(let t=-end;t<=end;t+=8) {
       const [x,y]=center(t), [x1,y1]=center(t+1);
       const length=Math.hypot(x1-x,y1-y);
@@ -112,12 +113,16 @@ const Front=(()=>{
     return {points,lines};
   }
 
-  function road(ctx,center,main,winter) {
-    const key=Number(main)+Number(winter)*2;
-    const {points,lines}=roads[key]??=survey(center,main,winter);
-    // Relentless drift buries road sections on the steepest dunes.
-    if(!winter) for(const p of points) {
-      p.grade=.58*Math.abs(Terrain.height(state,p.x,p.y)-Terrain.height(state,p.x1,p.y1));
+  function road(ctx,center,id,winter) {
+    const key=id+Number(winter)*routesXY.length;
+    const {points,lines}=roads[key]??=survey(center,id,winter);
+    // A close camera sees only a small section of each road. Cull the
+    // rest before tracing wheel ruts and sampling the changing dunes.
+    const {e,f}=ctx.getTransform(), {width,height}=ctx.canvas;
+    for(const p of points) {
+      const [x,y]=project(p.x,p.y);
+      if(x+e < -70 || x+e>width+70 || y+f < -110 || y+f>height+285) p.grade=Infinity;
+      else p.grade=winter?0:.58*Math.abs(Terrain.height(state,p.x,p.y)-Terrain.height(state,p.x1,p.y1));
     }
     ctx.lineCap='round';
     for(const {samples,thickness,ink,dashed} of lines) {
@@ -170,7 +175,10 @@ const Front=(()=>{
   const pits=[],sprites=[];
   const rand=noise(1323);
   for(const [x,y] of [[-135,-179],[170,189],[61,-62],[-280,295],[385,-406],
-    [-472,-387],[580,128],[-640,11],[775,285],[-847,312],[594,-236],[37,516]]) {
+    [-472,-387],[580,128],[-640,11],[775,285],[-847,312],[594,-236],[37,516],
+    [-216,-763],[234,-662],[-710,636],[841,531],[-945,-592],[1095,-362],
+    [1187,378],[-1450,-62],[1624,344],[-1648,748],[1780,-461],[-1730,-480],
+    [961,-723],[-1274,182],[-1385,504],[1499,-516],[1169,746]]) {
     for(let i=0;i<4;i++) {
       const dx=i?(rand()-.5)*175:0, dy=i?(rand()-.5)*140:0;
       pits.push({x:x+dx,y:y+dy,size:(i?20:57)+rand()*30,variant:i});
@@ -229,7 +237,7 @@ const Front=(()=>{
       else g.clearRect(0,0,w,h);
       g.save();
       g.translate(bed.x,bed.y);
-      routesXY.forEach((f,i)=>road(g,f,!i,winter));
+      routesXY.forEach((f,i)=>road(g,f,i,winter));
       for(const p of pits) {
         const [u,v]=screenAt(p.x,p.y), size=Math.round(p.size), depth=Math.round(size*(portrait ? .66 : .5));
         const key=p.variant+(winter?4:0);

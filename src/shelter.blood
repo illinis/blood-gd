@@ -1,9 +1,9 @@
 namespace skirmish
 
-// 100 map objects: type (3 building, 4 tree, 5 ruins), x, y, footprint radius,
+// 400 map objects: type (3 building, 4 tree, 5 ruins), x, y, footprint radius,
 // capacity, health, last impact, collapse tick, occupancy and team + 1.
 // Each soldier keeps a one-based object ID, a window number and a route.
-priv fn structure(n: u64) -> u64 { 73538 + n * 10 }
+priv fn structure(n: u64) -> u64 { 108858 + n * 10 }
 priv fn post(j: u64) -> u64 { 74538 + j * 4 }
 
 priv fn infantry(kind: u64) -> bool {
@@ -20,7 +20,7 @@ priv fn reset_structures(mut s: [f32]) {
         s[p + 5] = if s[p] == 3.0 { 90.0f32 } else if s[p] == 4.0 { 32.0f32 } else { 0.0f32 }
         for k in 6..10u64 { s[p + k] = 0.0 }
     }
-    for k in 74538..82538u64 { s[k] = 0.0 }
+    for k in 73538..82538u64 { s[k] = 0.0 }
 }
 
 // Keep the map record intact so a rematch restores a fallen building,
@@ -34,12 +34,36 @@ priv fn admits(s: [f32], p: u64, team: f32) -> bool {
     cover_type(s, p) != 0.0 && s[p + 8] < s[p + 4] && (s[p + 9] == 0.0 || s[p + 9] == team + 1.0f32)
 }
 
+// Give entrants a real window on the very tick they cross the facade.
+// The combat snapshot is already complete, so competing entrants cannot
+// share a window or pass through a building captured by the other army.
+priv fn enter_window(mut s: [f32], j: u64, id: u64) {
+    let h = post(j)
+    let p = structure(id - 1)
+    let used = 0u32
+    if s[p + 8] > 0.0 {
+        for k in 0..s[25].to_u64() {
+            let other = post(k)
+            if s[other] == id.to_f32() { used = used | (1u32 << s[other + 1].to_u32()) }
+        }
+    }
+    let window = 0u32
+    while (used & (1u32 << window)) != 0 { window += 1 }
+    s[h] = id.to_f32()
+    s[h + 1] = window.to_f32()
+    s[h + 2] = 0.0
+    s[h + 3] = s[26]
+    s[p + 8] += 1.0
+    s[p + 9] = s[slot(j) + 4] + 1.0f32
+    s[slot(j) + 14] = 3.0
+}
+
 // Rebuild occupancy from a single snapshot. Incumbents keep their windows
 // when someone else leaves. Only then may reinforcements take vacant seats.
 priv fn occupy(mut s: [f32]) {
     let count = s[54].to_u64()
     if count == 0 { return }
-    let seats = [0u32; 100]
+    let seats = [0u32; 400]
     for n in 0..count {
         let p = structure(n)
         s[p + 8] = 0.0
@@ -59,8 +83,11 @@ priv fn occupy(mut s: [f32]) {
             for n in first..last {
                 let p = structure(n)
                 let dx = s[i] - s[p + 1]
+                if std.f32.abs(dx) > 63.0 { continue }
                 let dy = s[i + 1] - s[p + 2]
-                if dx * dx + dy * dy > s[p + 3] * s[p + 3] { continue }
+                if s[p] == 3.0 {
+                    if std.f32.abs(dy) > 63.0 || !inside_wall(s, p, s[i], s[i + 1]) { continue }
+                } else if dx * dx + dy * dy > s[p + 3] * s[p + 3] { continue }
                 let cover = cover_type(s, p)
                 if !usable(kind, cover == 3.0) || !admits(s, p, s[i + 4]) { continue }
                 let window = if pass == 0 { s[h + 1].to_u32() } else { 0u32 }
@@ -148,11 +175,11 @@ priv fn bombard(mut s: [f32], x: f32, y: f32, radius: f32, damage: f32) {
         if s[p + 5] <= 0.0 { continue }
         let dx = x - s[p + 1]
         let dy = y - s[p + 2]
-        let d = std.f32.max(0.0f32, std.f32.sqrt(dx * dx + dy * dy) - s[p + 3])
+        if std.f32.abs(dx) > radius + 63.0f32 || std.f32.abs(dy) > radius + 63.0f32 { continue }
+        let d = if s[p] == 3.0 { wall_distance(s, p, x, y) }
+            else { std.f32.max(0.0f32, std.f32.sqrt(dx * dx + dy * dy) - s[p + 3]) }
         if d >= radius { continue }
-        s[p + 5] = std.f32.max(0.0f32, s[p + 5] - damage * (1.0f32 - d / radius))
-        s[p + 6] = s[26]
-        if s[p + 5] == 0.0 { s[p + 7] = s[26] }
+        damage_structure(mut s, p, damage * (1.0f32 - d / radius))
     }
 }
 
@@ -163,7 +190,8 @@ priv fn leave_cover(mut s: [f32], j: u64) {
     if s[h] == 0.0 { return }
     let i = slot(j)
     let p = structure(s[h].to_u64() - 1)
-    if s[p + 7] != s[26] && s[i + 2] > 0.0 && s[i + 16] != 2.0 && !in_flight(s, j) { return }
+    if s[p + 7] != s[26] && s[i + 2] > 0.0 && s[i + 16] != 2.0 && !in_flight(s, j) &&
+        (s[p] != 3.0 || inside_wall(s, p, s[i], s[i + 1])) { return }
     s[p + 8] -= 1.0
     if s[p + 8] == 0.0 { s[p + 9] = 0.0 }
     s[h] = 0.0

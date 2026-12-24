@@ -141,7 +141,7 @@ const Lighting = (() => {
       ctx.save();
       ctx.globalAlpha=(isWinter() ? .33 : .37)*cast.opacity;
       for(const a of receivers) {
-        if(a.sx< -64 || a.sy< -64 || a.sx>w+64 || a.sy>h+64) continue;
+        if(a.occluded || a.sx< -64 || a.sy< -64 || a.sx>w+64 || a.sy>h+64) continue;
         const scale=a.status===2 ? .32 : 1;
         ctx.setTransform(a.dir*.92,-.12*a.dir,-cast.x*scale,-cast.y*scale,a.sx,a.sy);
         Troops.draw(ctx,shadowOf(a));

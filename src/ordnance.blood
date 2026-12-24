@@ -57,8 +57,8 @@ priv fn launch(mut s: [f32], j: u64, dx: f32, dy: f32, energy: f32) {
         length = std.f32.sqrt(ux * ux + uy * uy)
     }
     s[f] = s[26]
-    s[f + 1] = std.f32.clamp(s[i] + ux * travel / length, -915.0f32, 915.0f32) - s[i]
-    s[f + 2] = std.f32.clamp(s[i + 1] + uy * travel / length, -429.0f32, 429.0f32) - s[i + 1]
+    s[f + 1] = std.f32.clamp(s[i] + ux * travel / length, -1830.0f32, 1830.0f32) - s[i]
+    s[f + 2] = std.f32.clamp(s[i + 1] + uy * travel / length, -858.0f32, 858.0f32) - s[i + 1]
     s[f + 3] = 10.0f32 + std.f32.floor(12.0f32 * energy)
 }
 
@@ -85,14 +85,16 @@ priv fn blast(mut s: [f32], x: f32, y: f32, radius: f32, power: f32) {
         let d2 = dx * dx + dy * dy
         if d2 >= 4.0f32 * radius * radius { continue }
         let distance = std.f32.sqrt(d2) / radius
+        let screened_blast = s[54] > 0.0 && blast_screen(s, x, y, i)
         if s[i + 2] <= 0.0 {
-            launch(mut s, j, dx, dy, 1.0f32 - distance)
+            if !screened_blast { launch(mut s, j, dx, dy, 1.0f32 - distance) }
             continue
         }
         let cover = s[i + 14]
         let factor = if cover == 1.0 { 0.32f32 } else if cover == 2.0 { 0.62f32 }
             else if cover == 3.0 { 0.22f32 } else if cover == 4.0 { 0.72f32 }
             else if cover == 5.0 { 0.58f32 } else { 1.0f32 }
+        if screened_blast { factor *= 0.15 }
         s[i + 21] += (2.0f32 - distance) * 0.24f32 * factor
         if distance < 1.0 {
             s[i + 10] += power * (1.0f32 - distance) * factor
@@ -102,7 +104,7 @@ priv fn blast(mut s: [f32], x: f32, y: f32, radius: f32, power: f32) {
             } else if building > 0.0 && s[structure(building.to_u64() - 1) + 5] == 0.0 {
                 launch(mut s, j, dx, dy, (1.0f32 - distance) * 0.72f32)
             }
-            if cover > 0.0 { s[46] += 1.0 }
+            if cover > 0.0 || screened_blast { s[46] += 1.0 }
             s[59] += 1.0
         }
     }

@@ -24,6 +24,9 @@ priv fn exposure(mut s: [f32], i: u64) {
     let id = s[post((i - 100) / 24)]
     let cover = if id > 0.0 { cover_type(s, structure(id.to_u64() - 1)) } else { shelter(s, x, y) }
     s[i + 14] = cover
+    if cover == 3.0 && s[26] > 1.0 && s[structure(id.to_u64() - 1) + 6] == s[26] - 1.0f32 {
+        s[i + 21] += 0.16
+    }
     s[i + 19] = h
     s[i + 18] = 0.0
     if s[35] > 0.0 {
@@ -45,7 +48,7 @@ priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32], heads: [u32], l
     let pace = if crawl { 0.33f32 } else { 0.95f32 }
     let x = s[i]
     let y = s[i + 1]
-    let dx = sign * 940.0f32 - x
+    let dx = sign * 1860.0f32 - x
     let dy = 0.0f32
     // Panic sends units toward nearby protected ground. A critically
     // wounded soldier falls back toward the friendly edge until death.
@@ -82,10 +85,10 @@ priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32], heads: [u32], l
         // A steady officer can draw a broken file back to the line.
         let cell = sector(x, y)
         for row in 0..3u64 {
-            let left = cell - 27 + row * 26
+            let left = cell - 51 + row * 50
             for col in left..left+3 {
                 // The short sector list includes every general.
-                let link = heads[364 + col]
+                let link = heads[1300 + col]
                 while link != 0 {
                     let k = slot(link.to_u64() - 1)
                     link = links[1000 + link.to_u64() - 1]

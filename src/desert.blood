@@ -1,6 +1,6 @@
 namespace skirmish
 
-// Two adjacent 161 by 121 elevation fields, with 15 world units per cell.
+// Two adjacent 161 by 121 elevation fields, with 30 world units per cell.
 // The current bed begins at 24576 and the previous bed at 44057.
 // Wind and combat have separate random streams so a shot can't move a dune.
 priv fn sand_roll(mut s: [f32]) -> f32 {
@@ -178,8 +178,8 @@ priv fn ground(s: [f32], x: f32, y: f32) -> f32 {
 }
 
 priv fn bed_height(s: [f32], base: u64, x: f32, y: f32) -> f32 {
-    let u = 80.0f32 + x / 15.0f32
-    let v = 60.0f32 + y / 15.0f32
+    let u = 80.0f32 + x / 30.0f32
+    let v = 60.0f32 + y / 30.0f32
     let at = base + v.to_u64() * 161 + u.to_u64()
     let a = u - u.to_u64().to_f32()
     let b = v - v.to_u64().to_f32()

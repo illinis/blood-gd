@@ -18,10 +18,9 @@ priv fn viewpoint(s: [f32], i: u64) -> f32 {
         else if heavy(s[i + 5].to_u64()) { 14.0f32 } else { 10.0f32 }
 }
 
-priv fn terrain_blocks(s: [f32], blocks: [u32], i: u64, target: u64) -> bool {
-    (s[54] > 0.0 && screened(s, blocks, i, target)) ||
-        (s[33] == 1.0 && buried_lane(s, s[i], s[i + 1], viewpoint(s, i),
-            s[target], s[target + 1], viewpoint(s, target)))
+priv fn ridge_blocks(s: [f32], i: u64, target: u64) -> bool {
+    s[33] == 1.0 && buried_lane(s, s[i], s[i + 1], viewpoint(s, i),
+        s[target], s[target + 1], viewpoint(s, target))
 }
 
 // A nearby enemy behind a wall, smoke or a dune need not tie up a rifle
@@ -29,16 +28,16 @@ priv fn terrain_blocks(s: [f32], blocks: [u32], i: u64, target: u64) -> bool {
 priv fn clear_target(s: [f32], i: u64, target: u64, reach: f32, heads: [u32], links: [u32], blocks: [u32]) -> u64 {
     let x = s[i]
     let y = s[i + 1]
-    let left = sector_column(std.f32.max(-915.0f32, x - reach))
-    let right = sector_column(std.f32.min(915.0f32, x + reach))
-    let top = sector_row(std.f32.max(-429.0f32, y - reach)) / 26
-    let bottom = sector_row(std.f32.min(429.0f32, y + reach)) / 26
+    let left = sector_column(std.f32.max(-1830.0f32, x - reach))
+    let right = sector_column(std.f32.min(1830.0f32, x + reach))
+    let top = sector_row(std.f32.max(-858.0f32, y - reach)) / 50
+    let bottom = sector_row(std.f32.min(858.0f32, y + reach)) / 50
     let best = reach * reach
     let chosen = target
     let probes = 0u64
     for row in top..bottom+1 {
         for col in left..right+1 {
-            let link = heads[row * 26 + col]
+            let link = heads[row * 50 + col]
             while link != 0 {
                 let j = link.to_u64() - 1
                 link = links[j]
@@ -49,7 +48,8 @@ priv fn clear_target(s: [f32], i: u64, target: u64, reach: f32, heads: [u32], li
                 let d2 = dx * dx + dy * dy
                 if d2 > best { continue }
                 probes += 1
-                if d2 <= 1600.0 || (!(s[55] == 1.0 && obscured(s, i, k)) && !terrain_blocks(s, blocks, i, k)) {
+                if !(s[54] > 0.0 && screened(s, blocks, i, k)) &&
+                    (d2 <= 1600.0 || (!(s[55] == 1.0 && obscured(s, i, k)) && !ridge_blocks(s, i, k))) {
                     chosen = k
                     best = d2
                 }

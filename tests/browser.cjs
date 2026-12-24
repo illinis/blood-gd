@@ -99,7 +99,7 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   // it in projection. It must stay occupied when the camera rotates.
   await chooseMap('city');
   assert.equal(await page.locator('#map span').textContent(),'Ashwick');
-  assert.ok(await page.evaluate(()=>state[55]===1 && state[54]>60 && state[54]<=100));
+  assert.ok(await page.evaluate(()=>state[55]===1 && state[54]>250 && state[54]<=400));
   assert.equal(await trenches(),0);
   assert.equal(await page.locator('#wind').isVisible(),false);
   const ruins = await page.evaluate(()=>{
@@ -193,7 +193,7 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
       if(state[p]===3) houses.push(p);
     }
     return houses.length>0 && actors.length===1000 && actors.every(a=>a.shelter ||
-      houses.every(p=>Math.hypot(a.x-state[p+1],a.y-state[p+2])>state[p+3]));
+      houses.every(p=>!Ashwick.insideWall(p,a.x,a.y)));
   }));
   await chooseMap('desert');
   await click('[aria-label="Edit Red Machines"]');
@@ -346,6 +346,47 @@ test('clock changes preview in place, follow battle speed and survive a reset to
   assert.deepEqual(await settings(),[12,144,.5,'18:00']);
   await page.click('#reset');
   assert.deepEqual(await settings(),[0,72,.5,'06:00']);
+  assert.deepEqual(errors,[]);
+});
+
+test('a fireball hits an Ashwick facade, removes the garrison and leaves passable ruins', async t => {
+  const browser = await chromium.launch({executablePath:process.env.CHROME_PATH});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1152,height:648}});
+  const errors=[];
+  page.on('pageerror', error=>errors.push(error.message));
+  await page.goto(pathToFileURL(path.join(__dirname,'..','index.html')).href);
+  const outcome=await page.evaluate(()=>{
+    document.querySelector('[data-map="city"]').click();
+    roster.fill(0);
+    roster[9]=roster[23]=1;
+    state[22]=6;
+    deploy();
+    const [mage,defender]=actors;
+    coord(mage,-39,-19);
+    coord(defender,109,-19);
+    previewShelters();
+    const house=defender.shelter;
+    setPhase('paused');
+    Camera.fit();
+    state[defender.brain+1]=300;
+    const hp=[state[house+5]];
+    let hits=0,arc=false;
+    for(let k=0;k<100 && phase==='paused';k++) {
+      step();
+      draw();
+      if(state[mage.i+11]<0) {
+        const point=impactPoint(mage);
+        arc=Number.isFinite(point.sx+point.sy) && point.sx<defender.sx;
+      }
+      if(state[mage.impact]===state[26]) {
+        hp.push(state[house+5]);
+        hits++;
+      }
+    }
+    return {hp,hits,arc,window:!!defender.muzzle,cover:state[defender.i+14]};
+  });
+  assert.deepEqual(outcome,{hp:[90,43,0],hits:2,arc:true,window:false,cover:5});
   assert.deepEqual(errors,[]);
 });
 

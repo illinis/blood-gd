@@ -1,7 +1,7 @@
 namespace skirmish
 
 test "guards approach the reported sector, then lock onto visible enemies" {
-    let s = [0.0f32; 108858]
+    let s = [0.0f32; 120858]
     s[60] = 1.0
     s[80] = 1.0
     s[24] = 7.0
@@ -21,7 +21,7 @@ test "guards approach the reported sector, then lock onto visible enemies" {
 }
 
 test "simultaneous lethal strikes are a draw" {
-    let s = [0.0f32; 108858]
+    let s = [0.0f32; 120858]
     s[60] = 1.0
     s[80] = 1.0
     assert battle(mut s, 0) == 0i32
@@ -37,7 +37,7 @@ test "simultaneous lethal strikes are a draw" {
 }
 
 test "arrows travel ten ticks before impact" {
-    let s = [0.0f32; 108858]
+    let s = [0.0f32; 120858]
     s[61] = 1.0
     s[80] = 1.0
     assert battle(mut s, 0) == 0i32
@@ -57,7 +57,7 @@ test "arrows travel ten ticks before impact" {
 }
 
 test "reject invalid rosters before writing unit data" {
-    let s = [0.0f32; 108858]
+    let s = [0.0f32; 120858]
     s[60] = 501.0
     assert battle(mut s, 0) == -1i32
     s[60] = 1.5
@@ -71,7 +71,7 @@ test "reject invalid rosters before writing unit data" {
 }
 
 test "torchlight restores night sight until the carrier crawls" {
-    let s = [0.0f32; 108858]
+    let s = [0.0f32; 120858]
     s[72] = 1.0
     s[74] = 1.0
     s[80] = 1.0
@@ -95,12 +95,12 @@ test "torchlight restores night sight until the carrier crawls" {
 }
 
 test "the last crawling soldier must die before defeat" {
-    let s = [0.0f32; 108858]
+    let s = [0.0f32; 120858]
     s[60] = 1.0
     s[80] = 1.0
     assert battle(mut s, 0) == 0i32
     let blue = slot(0)
-    s[blue] = -915.0
+    s[blue] = -1830.0
     s[blue + 2] = 0.08
     assert battle(mut s, 1) == 0i32
     assert s[blue + 16] == 2.0 && s[27] == 1.0
@@ -111,7 +111,7 @@ test "the last crawling soldier must die before defeat" {
 }
 
 test "a mixed deployment keeps its chosen leader and leaves a detached guard independent" {
-    let s = [0.0f32; 108858]
+    let s = [0.0f32; 120858]
     s[60] = 2.0
     s[68] = 1.0
     s[80] = 1.0
@@ -133,7 +133,7 @@ test "a mixed deployment keeps its chosen leader and leaves a detached guard ind
 }
 
 test "a cavalry leader slows to let a trailing tank catch up" {
-    let s = [0.0f32; 108858]
+    let s = [0.0f32; 120858]
     s[62] = 1.0
     s[68] = 1.0
     s[80] = 1.0

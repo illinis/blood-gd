@@ -17,7 +17,7 @@ const groups = [
   ['Mages',6,9], ['Beasts',7,10,13,15], ['Machines',8,11,14,16], ['Support',17,18,19]
 ];
 const defaults = [5,4,4,6,2,2,2,3,1,2,1,1,5,2,1,1,1,1,2,2];
-const kindsPerArmy=types.length, armyLimit=500, fieldX=915, fieldY=429;
+const kindsPerArmy=types.length, armyLimit=500, fieldX=1830, fieldY=858;
 const bigKinds=new Set([2,5,8,10,11,13,14,15,16]);
 const metalKinds=new Set([8,10,11,14,16]);
 const largeUnit=k=>bigKinds.has(k);
@@ -29,10 +29,10 @@ const sides = ['Blue','Red'];
 // Shared float offsets in src/battle.blood. Roster and unit records are
 // followed by fieldworks, terrain, mortar flights and per-unit AI state.
 const countsAt=60, header=100, stride=24, worksAt=24100, minesAt=24136;
-const shellsAt=63538, behaviorAt=67538, structuresAt=73538, structureStride=10;
+const shellsAt=63538, behaviorAt=67538, structuresAt=108858, structureStride=10;
 const postsAt=74538, impulseAt=78538, membersAt=82538;
 const squadsAt=84538, squadStride=24, smokeAt=108538, smokeStride=10, smokeSlots=32;
-const lengthInFloats=smokeAt+smokeStride*smokeSlots;
+const impactsAt=structuresAt+400*structureStride, maneuversAt=impactsAt+4000, lengthInFloats=maneuversAt+4000;
 const orders=['No command','Advance','Flank','Rally'];
 const slot = j => header+j*stride;
 const rate = 30;
@@ -90,7 +90,7 @@ function deploy() {
   for (let j=0;j<state[25];j++) {
     const i=slot(j), side=state[i+4], kind=state[i+5];
     const key=kind+'-'+numbers[side*kindsPerArmy+kind]++;
-    actors.push({j,i,brain:behaviorAt+6*j,post:postsAt+4*j,impulse:impulseAt+4*j,side,kind,key,x:state[i],y:state[i+1],
+    actors.push({j,i,brain:behaviorAt+6*j,post:postsAt+4*j,impulse:impulseAt+4*j,impact:impactsAt+4*j,side,kind,key,x:state[i],y:state[i+1],
       squad:0,throwAge:-1,
       dir:side?-1:1,view:0,moving:false,cowering:false,wound:0,status:0});
   }
@@ -111,7 +111,7 @@ function readShelter(a) {
 
 function previewShelters() {
   simulate(2);
-  if(state[55] && Ashwick.formUp()) simulate(2);
+  if(state[54] && Ashwick.formUp()) simulate(2);
   for(const a of actors) readShelter(a);
   Squads.preview();
 }
@@ -246,7 +246,10 @@ function step() {
       shot=true;
       actor.aim=state[i+7];
     }
-    if(actor.moving && (actor.status || state[i+7]<0)) {
+    if(state[actor.impact]>0 && state[actor.impact]>=state[i+8] && tick-state[i+8]<11) {
+      actor.dx=state[actor.impact+1]-x;
+      actor.dy=state[actor.impact+2]-y;
+    } else if(actor.moving && (actor.status || state[i+7]<0)) {
       actor.dx=dx*30;
       actor.dy=dy*30;
     } else if(state[i+7]>=0) {
@@ -276,10 +279,19 @@ function project(x,y) {
   return portrait ? [x*.27+y*.963,(-x*.963+y*.27)*.66] : [x,y*.5];
 }
 
+// Intercepted rounds stop on the actual facade, including when the
+// target has moved since firing. Lift by the building's foundation.
+function impactPoint(a) {
+  const p=a.impact, house=structuresAt+(state[p+3]-1)*structureStride;
+  const [x,y]=project(state[p+1],state[p+2]);
+  const lift=state[33]?Terrain.height(state,state[house+1],state[house+2]):0;
+  return {sx:cx+x,sy:cy+y-lift};
+}
+
 function arrow(actor,tick) {
   const {i,kind}=actor;
   if (!state[i+11]) return;
-  const target=actors[state[i+11]-1];
+  const target=state[i+11]<0 ? impactPoint(actor) : actors[state[i+11]-1];
   const [sx,sy]=actor.muzzle || [actor.sx,actor.sy-10];
   const dx=target.sx-sx, dy=target.sy-10-sy;
   const p=(tick-state[i+8])/10;
@@ -307,7 +319,7 @@ function tracer(a,tick) {
   const age=tick-state[a.i+8], magic=a.kind===6;
   const rail=a.kind===14, pulse=a.kind===16;
   if(age>(magic?5:rail?4:2) || !tracerKinds.has(a.kind)) return;
-  const target=actors[a.aim];
+  const target=state[a.impact]===state[a.i+8]?impactPoint(a):actors[a.aim];
   if(!target) return;
   if(Math.max(a.sx,target.sx)<-32 || Math.min(a.sx,target.sx)>canvas.width+32 ||
      Math.max(a.sy,target.sy)<-32 || Math.min(a.sy,target.sy)>canvas.height+32) return;
@@ -465,7 +477,7 @@ function draw() {
   Lighting.ground(ctx);
   for (const a of live) {
     const {sx:x,sy:y}=a;
-    if(x< -16 || y< -5 || x>width+16 || y>height+5) continue;
+    if(a.occluded || x< -16 || y< -5 || x>width+16 || y>height+5) continue;
     const shadow=largeUnit(a.kind)?largeShadow:smallShadow;
     ctx.drawImage(shadow,x-shadow.width/2+1,y-4);
   }
@@ -490,6 +502,7 @@ function draw() {
     // Fade a foreground model only where it would hide the tracked soldier.
     if(tracked && a!==tracked && y>=tracked.sy && y-tracked.sy<20 && Math.abs(x-tracked.sx)<16) ctx.globalAlpha=.36;
     else if (struck<3) ctx.globalAlpha=.62;
+    if(a.occluded && a!==tracked && !selection.includes(a)) ctx.globalAlpha*=phase==='setup' || phase==='paused' ? .68 : .42;
     const model=Lighting.lit(sprite,a);
     if(dir===1) Troops.draw(ctx,model,x+jump,y-bob);
     else {
@@ -497,7 +510,7 @@ function draw() {
       Troops.draw(ctx,model);
       ctx.resetTransform();
     }
-    if(tracked || struck<3) ctx.globalAlpha=1;
+    if(tracked || struck<3 || a.occluded) ctx.globalAlpha=1;
     const aid=fxTick-state[a.brain+4];
     if(aid>=0 && aid<22 && phase!=='setup') {
       const y0=y-28-Math.floor(aid*.55);
@@ -538,6 +551,8 @@ function draw() {
   for(const a of actors) {
     if(fxTick-state[a.i+8]<10) arrow(a,fxTick);
     if(fxTick-state[a.i+8]<=5) tracer(a,fxTick);
+    const age=fxTick-state[a.impact];
+    if(state[a.impact]>0 && age>=0 && age<16) Ordnance.wallStrike(ctx,a,age);
   }
   Ordnance.draw(ctx,fxTick);
   for(const p of dust) {

@@ -269,7 +269,19 @@ const Streets=(()=>{
       g.setTransform(a,b,c,d,cache.x,cache.y);
       g.translate(-width/2,-height/2);
       g.fillStyle=pattern;
-      g.fillRect(-8000,-8000,16000,16000);
+      g.fillRect(-12000,-12000,24000,24000);
+      // Fade the distant blocks into a smoke haze at overview zoom.
+      // Work on the ground axes so the haze follows the map on rotation.
+      g.setTransform(...project(1,0),...project(0,1),cache.x,cache.y);
+      for(const [x,y] of [[fieldX,0],[0,fieldY]]) {
+        for(const sign of [-1,1]) {
+          const haze=g.createLinearGradient(sign*x,sign*y,sign*(x?x+540:0),sign*(y?y+540:0));
+          haze.addColorStop(0,'#16161d00');
+          haze.addColorStop(1,'#16161dd9');
+          g.fillStyle=haze;
+          g.fillRect(x ? sign*x : -12000, y ? sign*y : -12000, x ? sign*12000 : 24000, y ? sign*12000 : 24000);
+        }
+      }
     }
     ctx.drawImage(image,cx-cache.x,cy-cache.y);
   }

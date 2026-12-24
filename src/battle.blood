@@ -19,10 +19,12 @@ namespace skirmish
 // tick, local shock, courage and torchlight. 24100..24135 are the earthworks,
 // followed by 24 mines. 24576..63537: sand. 63538..67537: mortar shells.
 // 67538..73537: command and medical state (see command.blood).
-// 73538..74537: map cover, 74538..78537: shelter assignments,
+// 73538..74537: wall detours, 74538..78537: shelter assignments,
 // 78538..82537: blast impulses, including those of fallen soldiers.
 // 82538..84537: squad membership, 84538..108537: squad records,
 // 108538..108857: smoke grenades (see squads.blood and smoke.blood).
+// 108858..112857: 400 structures. 112858..116857: projectile impacts.
+// 116858..120857: squad approaches and rally points.
 priv fn slot(i: u64) -> u64 { 100 + i * 24 }
 
 @derive(Copy)
@@ -90,10 +92,10 @@ priv fn place(mut s: [f32], i: u64, team: u64, number: u64, total: u64) {
         let first = r * (r + 1) / 2
         let in_row = std.num.min<u64>(r + 1, total - first)
         let across = (number - first).to_f32() - (in_row - 1).to_f32() * 0.5f32
-        let gap = std.f32.min(36.0f32, 810.0f32 / (last + 1).to_f32())
+        let gap = std.f32.min(46.0f32, 1480.0f32 / (last + 1).to_f32())
         half = last.to_f32() * 0.5f32 * gap
         x = r.to_f32() * gap - half
-        y = across * std.f32.min(32.0f32, gap)
+        y = across * std.f32.min(44.0f32, gap)
     } else {
         let width = match shape {
             1 => std.num.max<u64>(11, std.f32.sqrt(total.to_f32() * 2.35f32).to_u64()),
@@ -107,22 +109,22 @@ priv fn place(mut s: [f32], i: u64, team: u64, number: u64, total: u64) {
         let back = row.to_f32() - (rows - 1).to_f32() * 0.5f32
         if shape == 0 {
             let span = (rows - 1).to_f32() * 1.15f32 + (width - 1).to_f32()
-            let gap = std.f32.min(26.0f32, 810.0f32 / std.f32.max(1.0f32, span))
+            let gap = std.f32.min(34.0f32, 1370.0f32 / std.f32.max(1.0f32, span))
             half = span * gap * 0.5f32
             x = gap * (back * 1.15f32 + across)
-            y = gap * (across - back * 1.15f32)
+            y = gap * 1.18f32 * (across - back * 1.15f32)
         } else if shape == 1 {
-            half = (rows - 1).to_f32() * 19.5f32 + (width - 1).to_f32() * 3.0f32
-            y = across * std.f32.min(32.0f32, 810.0f32 / width.to_f32())
-            x = back * 39.0f32 + across * 6.0f32
+            half = (rows - 1).to_f32() * 24.0f32 + (width - 1).to_f32() * 3.0f32
+            y = across * std.f32.min(44.0f32, 1540.0f32 / width.to_f32())
+            x = back * 48.0f32 + across * 6.0f32
         } else {
-            let gap = std.f32.min(33.0f32, 810.0f32 / rows.to_f32())
+            let gap = std.f32.min(42.0f32, 1440.0f32 / rows.to_f32())
             half = gap * (rows - 1).to_f32() * 0.5f32
             x = back * gap
-            y = across * 35.0f32 - x * 0.31f32
+            y = across * 43.0f32 - x * 0.31f32
         }
     }
-    s[i] = side * (std.f32.max(315.0f32, half + 78.0f32) + x)
+    s[i] = side * (std.f32.max(450.0f32, half + 145.0f32) + x)
     s[i + 1] = y
 }
 
@@ -189,15 +191,23 @@ priv fn strike(mut s: [f32], i: u64, target: u64) {
             s[45] += 1.0
             return
         }
-        if kind == 8 {
+        if masonry_damage(kind) > 0.0 && s[54] > 0.0 {
             let tx = s[target]
             let ty = s[target + 1]
-            bombard(mut s, tx, ty, 12.0f32, 34.0f32)
+            bombard(mut s, tx, ty, 12.0f32, masonry_damage(kind))
         }
         let cover = s[target + 14]
         if cover > 0.0 {
-            factor *= if cover == 1.0 { 0.42f32 } else if cover == 2.0 { 0.58f32 }
-                else if cover == 3.0 { 0.24f32 } else if cover == 5.0 { 0.5f32 } else { 0.60f32 }
+            if cover == 3.0 {
+                // Defenders expose more of themselves as masonry falls away.
+                let id = s[post((target - 100) / 24)].to_u64()
+                let intact = s[structure(id - 1) + 5] / 90.0f32
+                factor *= 0.5f32 - 0.26f32 * intact
+                mark_wall(mut s, (i - 100) / 24, id, s[target], s[target + 1], s[26])
+            } else {
+                factor *= if cover == 1.0 { 0.42f32 } else if cover == 2.0 { 0.58f32 }
+                    else if cover == 5.0 { 0.5f32 } else { 0.60f32 }
+            }
             s[46] += 1.0
         }
     }
@@ -211,32 +221,32 @@ priv fn strike(mut s: [f32], i: u64, target: u64) {
     s[target + 10] += damage * bonus * strength * factor
 }
 
-// The 24 × 12 playable sectors are padded by one empty cell on each side.
+// The 48 × 24 playable sectors are padded by one empty cell on each side.
 // Every neighbor within 80 units (collision, torchlight, morale shock) is
 // therefore in the surrounding 3 × 3 block, even on the edge of the map.
-priv fn sector_column(x: f32) -> u64 { ((x + 1040.0f32) / 80.0f32).to_u64() }
-priv fn sector_row(y: f32) -> u64 { ((y + 560.0f32) / 80.0f32).to_u64() * 26 }
+priv fn sector_column(x: f32) -> u64 { ((x + 2000.0f32) / 80.0f32).to_u64() }
+priv fn sector_row(y: f32) -> u64 { ((y + 1040.0f32) / 80.0f32).to_u64() * 50 }
 priv fn sector(x: f32, y: f32) -> u64 { sector_row(y) + sector_column(x) }
 
 // Far from the front, squads in a sector share a report of the nearest
 // enemy position. Cache the result only until the next movement snapshot.
 priv fn report(s: [f32], cell: u64, side: u64, mut reports: [u32], columns: [u32], next: [u32]) -> u64 {
-    let index = side * 364 + cell
+    let index = side * 1300 + cell
     if reports[index] > 0 { return reports[index].to_u64() - 1 }
-    let x = (cell % 26).to_f32() * 80.0f32 - 1000.0f32
-    let y = (cell / 26).to_f32() * 80.0f32 - 520.0f32
-    let nearest = 5000000.0f32
+    let x = (cell % 50).to_f32() * 80.0f32 - 1960.0f32
+    let y = (cell / 50).to_f32() * 80.0f32 - 1000.0f32
+    let nearest = 20000000.0f32
     let foe = 0u64
     // Sweep enemy columns from the front back towards their deployment edge.
     // Equal distances resolve to the first roster entry just as in a full scan.
-    let base = (1 - side) * 26
-    for col in 1..25u64 {
-        let c = if side == 0 { col } else { 25 - col }
+    let base = (1 - side) * 50
+    for col in 1..49u64 {
+        let c = if side == 0 { col } else { 49 - col }
         let link = columns[base + c]
         if link == 0 { continue }
         // The near edge bounds the whole column. Allow for f32 rounding
         // at sector boundaries, and keep checking columns after a flank.
-        let min_dx = std.f32.abs(x - (c.to_f32() * 80.0f32 - 1000.0f32)) - 40.01f32
+        let min_dx = std.f32.abs(x - (c.to_f32() * 80.0f32 - 1960.0f32)) - 40.01f32
         if min_dx > 0.0 && min_dx * min_dx > nearest { continue }
         while link != 0 {
             let j = link.to_u64() - 1
@@ -259,10 +269,8 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     mut reports: [u32], columns: [u32], next: [u32], mut routes: [u32], blocks: [u32]) {
     let i = slot(j)
     // An arrow already in flight can land after the archer falls.
-    if s[i + 11] > 0.0 && s[26] - s[i + 8] >= 10.0 {
-        let dest = slot(s[i + 11].to_u64() - 1)
-        strike(mut s, i, dest)
-        s[i + 11] = 0.0
+    if s[i + 11] != 0.0 && s[26] - s[i + 8] >= 10.0 {
+        land_projectile(mut s, j, blocks)
     }
     if s[i + 2] <= 0.0 { return }
     if in_flight(s, j) {
@@ -285,27 +293,27 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     let priority = 0.0f32
     let panic = 0.0f32
     let escort = false
-    let nearest = 5000000.0f32
+    let nearest = 20000000.0f32
     let foe = 0u64
     let vx = 0.0f32
     let vy = 0.0f32
     let x = s[i]
     let y = s[i + 1]
     let cell = sector(x, y)
-    // Ordinary allies only matter within 25 units. Medics and bearers
+    // Ordinary allies only matter within 35 units. Medics and bearers
     // also need distant patients and escorts. They scan every list in full.
-    let near_left = sector_column(x - 25.01f32)
-    let near_right = sector_column(x + 25.01f32)
-    let near_top = sector_row(y - 25.01f32)
-    let near_bottom = sector_row(y + 25.01f32) + 26
+    let near_left = sector_column(x - 35.01f32)
+    let near_right = sector_column(x + 35.01f32)
+    let near_top = sector_row(y - 35.01f32)
+    let near_bottom = sector_row(y + 35.01f32) + 50
     let friendly = if kind == 12 || triage { 0u32 } else { team.to_u32() + 1u32 }
     for row in 0..3u64 {
-        let left = cell - 27 + row * 26
+        let left = cell - 51 + row * 50
         for col in left..left+3 {
             if heads[col] == 0 { continue }
-            let special = heads[728 + col] == friendly &&
-                (col < near_top || col >= near_bottom || col % 26 < near_left || col % 26 > near_right)
-            let link = if special { heads[364 + col] } else { heads[col] }
+            let special = heads[2600 + col] == friendly &&
+                (col < near_top || col >= near_bottom || col % 50 < near_left || col % 50 > near_right)
+            let link = if special { heads[1300 + col] } else { heads[col] }
             let offset = if special { 1000u64 } else { 0u64 }
             while link != 0 {
                 let index = link.to_u64() - 1
@@ -353,8 +361,12 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
                         vy += dy * separate
                     }
                 }
-                if d2 < 625.0 && d2 > 0.0 {
-                    let space = if heavy(s[k + 5].to_u64()) || heavy(kind) { 25.0f32 } else { 22.0f32 }
+                // Bodies on opposite sides of masonry cannot push each
+                // other away from a corner or dislodge a window occupant.
+                if d2 < 1225.0 && d2 > 0.0 && s[i + 14] != 3.0 && s[k + 14] != 3.0 &&
+                    !(s[54] > 0.0 && screened(s, blocks, i, k)) {
+                    let bulky = heavy(s[k + 5].to_u64()) || heavy(kind)
+                    let space = if s[k + 4] != s[i + 4] { 22.0f32 } else if bulky { 33.0f32 } else { 27.0f32 }
                     let push = 0.15f32 * std.f32.max(0.0f32, space / std.f32.sqrt(d2) - 1.0f32)
                     vx += dx * push
                     vy += dy * push
@@ -407,9 +419,16 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     let city = s[55] == 1.0
     // Mortars can lob rounds toward a reported contact outside direct sight.
     let reach = if kind == 18 { unit.reach } else { std.f32.min(unit.reach, sight) }
+    // The defender's stored ground position may be across the room.
+    // A close assault only has to reach the defended window.
+    let at_window = unit.reach <= 40.0 && s[target + 14] == 3.0 && s[post(foe)] > 0.0 &&
+        wall_distance(s, structure(s[post(foe)].to_u64() - 1), x, y) <= 13.0
     let check_lane = distance <= sight && distance > 40.0
     let smoke = city && check_lane && obscured(s, i, target)
-    let screened_target = smoke || (check_lane && terrain_blocks(s, blocks, i, target))
+    let wall = if s[54] > 0.0 && (distance <= sight || at_window) {
+        first_wall(s, blocks, x, y, s[target], s[target + 1])
+    } else { 0u64 }
+    let screened_target = smoke || wall > 0 || (check_lane && !at_window && ridge_blocks(s, i, target))
     // Mortar crews use direct-fire sidearms inside their minimum range.
     // An indirect shot over a crest still incurs the unseen-target scatter.
     let indirect = kind == 18 && distance >= 50.0
@@ -422,9 +441,14 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
             let dy = y - s[target + 1]
             distance = std.f32.sqrt(dx * dx + dy * dy)
             screened_target = false
+            wall = 0
             smoke = false
         }
     }
+    let face = wall
+    if face == 0 && s[target + 14] == 3.0 { face = s[post(foe)].to_u64() }
+    let breaching = face > 0 && !smoke && masonry_damage(kind) > 0.0 &&
+        breach_possible(s, i, target, face, reach)
     let blocked = screened_target && !indirect
     let visible = distance <= sight && !screened_target
     // Beyond visual contact, close on the reported sector without a firing lock.
@@ -433,8 +457,11 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     let group = s[member(j)].to_u64()
     if city && group > 0 && line_troop(s, j) && squad_action(s, squad(group - 1), j, distance, vx, vy, mut motion) { return }
     // The first wind-up starts on arrival. Later cooldowns run on the march.
-    let closing = distance > reach || blocked
+    let closing = !breaching && ((distance > reach && !at_window) || blocked)
     if s[i + 8] >= 0.0 || !closing { s[i + 6] -= 1.0 }
+    if s[54] > 0.0 && s[i + 6] > 6.0 && s[i + 8] >= 0.0 && s[i + 14] == 0.0 &&
+        distance > 45.0 && distance <= reach && infantry(kind) && kind != 18 && !smoke &&
+        duck_behind_wall(s, j, target, wall, distance, blocks, mut motion) { return }
     // Hold a firing position while the first wave approaches, but break
     // cover eventually so distant entrenched armies cannot deadlock.
     let holding = !blocked && s[i + 14] > 0.0 && unit.reach > 40.0 && s[26] < 240.0
@@ -455,15 +482,15 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
             if s[26] - s[i + 9] < 5.0 && human(kind) { pace *= 0.55 }
             let tx = if visible || blocked { s[target] } else { std.f32.floor(s[target] / 64.0f32) * 64.0f32 + 32.0f32 }
             let ty = if visible || blocked { s[target + 1] } else { std.f32.floor(s[target + 1] / 64.0f32) * 64.0f32 + 32.0f32 }
-            // Distant contacts are shared by the file until someone
-            // spots a nearer threat or reaches a firing position.
+            // Squads take their own approach through cover before contact.
             if group > 0 && distance > sight && s[squad(group - 1) + 6] >= 2.0 {
                 let q = squad(group - 1)
-                tx = std.f32.floor(s[q + 7] / 64.0f32) * 64.0f32 + 32.0f32
-                ty = std.f32.floor(s[q + 8] / 64.0f32) * 64.0f32 + 32.0f32
+                tx = s[q + 7]
+                ty = s[q + 8]
             }
-            let dx = (tx - x) / distance
-            let dy = (ty - y) / distance
+            let aim = std.f32.max(1.0f32, std.f32.sqrt((tx-x)*(tx-x) + (ty-y)*(ty-y)))
+            let dx = (tx - x) / aim
+            let dy = (ty - y) / aim
             // Turn across the direction of advance, never away from it.
             // Wings split round an enemy screen. Shaken soldiers weave
             // individually, then sprint once they break suppression.
@@ -483,7 +510,9 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
             vy += (dy + turn * dx) * pace
         }
     } else if s[i + 6] <= 0.0 {
-        if indirect {
+        if breaching {
+            breach(mut s, j, target, face, kind)
+        } else if indirect {
             mortar_fire(mut s, j, foe)
         } else if kind == 1 || kind == 4 || kind == 9 {
             s[i + 11] = (foe + 1).to_f32()
@@ -551,17 +580,17 @@ priv fn advance(mut s: [f32]) {
     let n = s[25].to_u64()
     climate(mut s)
     if s[33] == 1.0 && s[26].to_u64() % 3 == 0 { shift_sand(mut s) }
-    // Each sector has a full list (0), an influence list (364), and a
-    // bit mask of the teams present (728). Both lists keep descending IDs
+    // Each sector has a full list (0), an influence list (1300), and a
+    // bit mask of the teams present (2600). Both lists keep descending IDs
     // so filtering preserves the order of accumulated forces and shock.
-    let heads = [0u32; 1092]
+    let heads = [0u32; 3900]
     let links = [0u32; 2000]
-    let reports = [0u32; 728]
+    let reports = [0u32; 2600]
     // Separate columns for the two armies, containing only living targets.
-    let columns = [0u32; 52]
+    let columns = [0u32; 100]
     let next = [0u32; 1000]
-    let routes = [0u32; 137]
-    let blocks = [0u32; 464]
+    let routes = [0u32; 437]
+    let blocks = [0u32; 1700]
     if s[54] > 0.0 { city_blocks(s, mut blocks) }
     occupy(mut s)
     for j in 0..n {
@@ -572,13 +601,13 @@ priv fn advance(mut s: [f32]) {
         links[j] = heads[cell]
         heads[cell] = (j + 1).to_u32()
         // Keep casualties for one tick so witnesses react once to each death.
-        heads[728 + cell] = heads[728 + cell] | (1u32 + s[i + 4].to_u32())
+        heads[2600 + cell] = heads[2600 + cell] | (1u32 + s[i + 4].to_u32())
         if s[i + 5] == 17.0 || s[i + 5] == 12.0 || s[i + 16] != 0.0 {
-            links[1000 + j] = heads[364 + cell]
-            heads[364 + cell] = (j + 1).to_u32()
+            links[1000 + j] = heads[1300 + cell]
+            heads[1300 + cell] = (j + 1).to_u32()
         }
         if s[i + 2] > 0.0 {
-            let col = s[i + 4].to_u64() * 26 + cell % 26
+            let col = s[i + 4].to_u64() * 50 + cell % 50
             next[j] = columns[col]
             columns[col] = (j + 1).to_u32()
         }
@@ -594,14 +623,18 @@ priv fn advance(mut s: [f32]) {
     for j in 0..n {
         act(mut s, j, mut motion, heads, links, mut reports, columns, next, mut routes, blocks)
         if s[33] == 1.0 { dune_step(s, j, mut motion) }
-        if s[54] > 0.0 { street_step(s, blocks, j, mut motion) }
     }
     // Resolve movement and damage together so fatal attacks can yield a draw.
     for j in 0..n {
         let i = slot(j)
         drift(mut s, j, mut motion)
-        s[i] = std.f32.clamp(s[i] + motion[2 * j], -915.0f32, 915.0f32)
-        s[i + 1] = std.f32.clamp(s[i + 1] + motion[2 * j + 1], -429.0f32, 429.0f32)
+        if s[54] > 0.0 { street_step(mut s, blocks, j, mut motion) }
+        s[i] = std.f32.clamp(s[i] + motion[2 * j], -1830.0f32, 1830.0f32)
+        s[i + 1] = std.f32.clamp(s[i + 1] + motion[2 * j + 1], -858.0f32, 858.0f32)
+        if s[i + 14] == 3.0 && s[post(j)] > 0.0 && s[structure(s[post(j)].to_u64() - 1) + 7] == s[26] {
+            s[i + 10] += 7.0
+            s[i + 21] += 0.38
+        }
         resolve(mut s, i, j)
         leave_cover(mut s, j)
     }
@@ -611,13 +644,13 @@ priv fn advance(mut s: [f32]) {
 // The host can edit unit positions between deployment (0) and the first tick (1).
 @export("battle")
 pub fn battle(mut s: [f32], command: u32) -> i32 {
-    if s.len() < 108858 { return -1i32 }
-    if !(s[54] >= 0.0 && s[54] <= 100.0) || s[54].to_u32().to_f32() != s[54] { return -1 }
+    if s.len() < 120858 { return -1i32 }
+    if !(s[54] >= 0.0 && s[54] <= 400.0) || s[54].to_u32().to_f32() != s[54] { return -1 }
     if command == 0 {
         for n in 0..s[54].to_u64() {
             let p = structure(n)
             if s[p] != 3.0 && s[p] != 4.0 && s[p] != 5.0 { return -1 }
-            if !(std.f32.abs(s[p + 1]) <= 915.0 && std.f32.abs(s[p + 2]) <= 429.0) { return -1 }
+            if !(std.f32.abs(s[p + 1]) <= 1830.0 && std.f32.abs(s[p + 2]) <= 858.0) { return -1 }
             if !(s[p + 3] > 0.0 && s[p + 3] <= 44.0) { return -1 }
             if !(s[p + 4] >= 1.0 && s[p + 4] <= 8.0) || s[p + 4].to_u32().to_f32() != s[p + 4] { return -1 }
         }
@@ -644,6 +677,7 @@ pub fn battle(mut s: [f32], command: u32) -> i32 {
         if s[33] == 1.0 { init_sand(mut s) }
         ordnance_reset(mut s)
         for k in 82538..108858u64 { s[k] = 0.0 }
+        for k in 112858..120858u64 { s[k] = 0.0 }
         reset_structures(mut s)
         deploy(mut s, 0)
         deploy(mut s, 1)

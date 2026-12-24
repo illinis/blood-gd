@@ -77,8 +77,14 @@ const Camera=(()=>{
     const vertical=innerHeight>innerWidth*1.16;
     if(portrait!==vertical) auto=true;
     portrait=vertical;
-    minScale=Math.max(innerWidth/3000,innerHeight/2600,
-      Math.min(innerWidth/(portrait?1570:2150),(bottom-top)/(portrait?1530:710)));
+    // Include both ends of the front at overview zoom. The rotated map
+    // needs extra room above the ridge and beside the army standards.
+    const spanX=portrait?2*(fieldX*.27+fieldY*.963):fieldX*2;
+    const spanY=portrait?2*(fieldX*.963+fieldY*.27)*.66:fieldY;
+    const overview=Math.min(innerWidth/(spanX+290),(bottom-top)/(spanY+365));
+    // Cap backing-store size on exceptionally long or narrow screens.
+    minScale=Math.max(innerWidth/6144,innerHeight/6144,
+      Math.sqrt(innerWidth*innerHeight/14000000),overview);
     maxScale=Math.max(4,Math.min(9,Math.min(innerWidth,innerHeight)/105));
     const ratio=Math.min(1,1050/innerWidth,860/innerHeight);
     const w=Math.round(innerWidth*ratio),h=Math.round(innerHeight*ratio);

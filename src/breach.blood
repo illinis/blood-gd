@@ -1,0 +1,129 @@
+namespace skirmish
+
+// Damage is persistent until the next deployment. A wall shields the
+// troops behind it for the whole volley that destroys it.
+priv fn damage_structure(mut s: [f32], p: u64, damage: f32) {
+    if s[p + 5] <= 0.0 { return }
+    s[p + 5] = std.f32.max(0.0f32, s[p + 5] - damage)
+    s[p + 6] = s[26]
+    if s[p + 5] == 0.0 { s[p + 7] = s[26] }
+}
+
+priv fn masonry_damage(kind: u64) -> f32 {
+    match kind {
+        8 => 38.0f32, 11 => 26.0f32, 14 => 65.0f32, 16 => 13.0f32,
+        6 => 24.0f32, 9 => 47.0f32,
+        _ => 0.0f32,
+    }
+}
+
+// Record the actual point on the facade. A moving enemy behind the wall
+// must never drag a tracer through it or take the intercepted projectile.
+priv fn impact(j: u64) -> u64 { 112858 + j * 4 }
+
+// After firing from a corner, step back into the shadow of the wall
+// while reloading. Release the position in time to peek out and aim.
+priv fn duck_behind_wall(s: [f32], j: u64, target: u64, wall: u64, distance: f32,
+    blocks: [u32], mut motion: [f32]) -> bool {
+    let i = slot(j)
+    let x = s[i]
+    let y = s[i + 1]
+    if wall != 0 { return wall_distance(s, structure(wall - 1), x, y) <= 24.0 }
+    let dx = (s[target + 1] - y) / distance
+    let dy = (x - s[target]) / distance
+    let pace = if (s[i + 13].to_u32() & 2u32) != 0 { 0.24f32 } else { 0.57f32 }
+    for side in 0..2u64 {
+        let dir = if side == 0 { 1.0f32 } else { -1.0f32 }
+        let shift = dir * std.f32.min(14.0f32, pace * (s[i + 6] - 6.0f32))
+        let tx = x + dx * shift
+        let ty = y + dy * shift
+        let id = first_wall(s, blocks, tx, ty, s[target], s[target + 1])
+        if id == 0 || wall_distance(s, structure(id - 1), x, y) > 24.0 { continue }
+        motion[2 * j] = dx * dir * pace
+        motion[2 * j + 1] = dy * dir * pace
+        return true
+    }
+    false
+}
+
+priv fn mark_wall(mut s: [f32], j: u64, id: u64, tx: f32, ty: f32, arrival: f32) {
+    let at = impact(j)
+    let i = slot(j)
+    let x = s[i]
+    let y = s[i + 1]
+    let t = std.f32.min(1.0f32, wall_hit(s, structure(id - 1), x, y, tx, ty))
+    s[at] = arrival
+    s[at + 1] = x + t * (tx - x)
+    s[at + 2] = y + t * (ty - y)
+    s[at + 3] = id.to_f32()
+}
+
+// Heavy direct fire can deliberately breach a wall. Do not fire into
+// friendly windows, through smoke or into a facade hidden below a ridge.
+priv fn breach_possible(s: [f32], i: u64, target: u64, id: u64, reach: f32) -> bool {
+    let p = structure(id - 1)
+    if s[p + 9] == s[i + 4] + 1.0f32 { return false }
+    let x = s[i]
+    let y = s[i + 1]
+    let t = wall_hit(s, p, x, y, s[target], s[target + 1])
+    if t <= 0.0 || t > 1.0 { return false }
+    let dx = (s[target] - x) * t
+    let dy = (s[target + 1] - y) * t
+    if dx * dx + dy * dy > reach * reach { return false }
+    if s[33] == 0.0 { return true }
+    let h = ground(s, x + dx, y + dy)
+    !buried_lane(s, x, y, viewpoint(s, i), x + dx, y + dy, h + 14.0f32)
+}
+
+priv fn breach(mut s: [f32], j: u64, target: u64, id: u64, kind: u64) {
+    let i = slot(j)
+    s[44] += 1.0
+    s[46] += 1.0
+    let delay = if kind == 9 { 10.0f32 } else { 0.0f32 }
+    mark_wall(mut s, j, id, s[target], s[target + 1], s[26] + delay)
+    if kind == 9 {
+        // Negative flight IDs are fireballs aimed at masonry.
+        s[i + 11] = -id.to_f32()
+    } else {
+        damage_structure(mut s, structure(id - 1), masonry_damage(kind))
+    }
+}
+
+// Recheck the lane when a projectile arrives. An archer's target may
+// have slipped behind a house during the ten ticks of flight.
+priv fn land_projectile(mut s: [f32], j: u64, blocks: [u32]) {
+    let i = slot(j)
+    let flight = s[i + 11]
+    s[i + 11] = 0.0
+    if flight < 0.0 {
+        damage_structure(mut s, structure((-flight).to_u64() - 1), masonry_damage(9))
+        return
+    }
+    let target = slot(flight.to_u64() - 1)
+    if s[54] > 0.0 {
+        let id = first_wall(s, blocks, s[i], s[i + 1], s[target], s[target + 1])
+        if id > 0 {
+            mark_wall(mut s, j, id, s[target], s[target + 1], s[26])
+            s[44] += 1.0
+            s[46] += 1.0
+            let damage = masonry_damage(s[i + 5].to_u64())
+            if damage > 0.0 { damage_structure(mut s, structure(id - 1), damage) }
+            return
+        }
+    }
+    strike(mut s, i, target)
+}
+
+// Intact masonry takes the force of an outside explosion. A blast on a
+// roof also loses energy as it passes through the outer wall. Occupants
+// already receive the separate protection of their own roof.
+priv fn blast_screen(s: [f32], x: f32, y: f32, i: u64) -> bool {
+    if s[i + 14] == 3.0 { return false }
+    for n in 0..s[54].to_u64() {
+        let p = structure(n)
+        if s[p] != 3.0 || s[p + 5] <= 0.0 { continue }
+        if std.f32.abs(s[p + 1] - x) > 152.0 || std.f32.abs(s[p + 2] - y) > 152.0 { continue }
+        if wall_hit(s, p, x, y, s[i], s[i + 1]) <= 1.0 { return true }
+    }
+    false
+}

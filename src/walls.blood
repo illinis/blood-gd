@@ -1,0 +1,69 @@
+namespace skirmish
+
+// Half dimensions in the street axes. A building's footprint code is
+// shared with the sprite and deployment picker, independent of the camera.
+@derive(Copy)
+priv struct Footprint {
+    w: f32,
+    d: f32,
+}
+
+priv fn footprint(radius: f32) -> Footprint {
+    if radius == 38.0 { Footprint { w: 39.0, d: 31.0 } }
+    else if radius == 42.0 { Footprint { w: 55.5, d: 27.5 } }
+    else if radius == 34.0 { Footprint { w: 41.0, d: 30.0 } }
+    else if radius == 33.0 { Footprint { w: 32.0, d: 25.5 } }
+    else if radius == 32.0 { Footprint { w: 34.5, d: 20.5 } }
+    else { Footprint { w: radius, d: radius } }
+}
+
+priv fn street_u(dx: f32, dy: f32) -> f32 { 0.8660254f32 * dx + 0.5f32 * dy }
+priv fn street_v(dx: f32, dy: f32) -> f32 { 0.8660254f32 * dy - 0.5f32 * dx }
+
+priv fn inside_wall(s: [f32], p: u64, x: f32, y: f32) -> bool {
+    let dx = x - s[p + 1]
+    let dy = y - s[p + 2]
+    let half = footprint(s[p + 3])
+    std.f32.abs(street_u(dx, dy)) <= half.w && std.f32.abs(street_v(dx, dy)) <= half.d
+}
+
+// The shortest path to the nearest wall or corner, including roof hits.
+priv fn wall_distance(s: [f32], p: u64, x: f32, y: f32) -> f32 {
+    let dx = x - s[p + 1]
+    let dy = y - s[p + 2]
+    let half = footprint(s[p + 3])
+    let u = std.f32.max(0.0f32, std.f32.abs(street_u(dx, dy)) - half.w)
+    let v = std.f32.max(0.0f32, std.f32.abs(street_v(dx, dy)) - half.d)
+    std.f32.sqrt(u * u + v * v)
+}
+
+// Clip a finite ray against the two pairs of parallel walls. The common
+// interval starts at the first impact, or is empty (sentinel 2).
+priv fn wall_hit(s: [f32], p: u64, x: f32, y: f32, tx: f32, ty: f32) -> f32 {
+    let half = footprint(s[p + 3])
+    let u = street_u(x - s[p + 1], y - s[p + 2])
+    let v = street_v(x - s[p + 1], y - s[p + 2])
+    let du = street_u(tx - x, ty - y)
+    let dv = street_v(tx - x, ty - y)
+    let enter = 0.0f32
+    let leave = 1.0f32
+    if std.f32.abs(du) < 0.00001 {
+        if std.f32.abs(u) > half.w { return 2.0 }
+    } else {
+        let a = (-half.w - u) / du
+        let b = (half.w - u) / du
+        enter = std.f32.max(enter, std.f32.min(a, b))
+        leave = std.f32.min(leave, std.f32.max(a, b))
+        if enter > leave { return 2.0 }
+    }
+    if std.f32.abs(dv) < 0.00001 {
+        if std.f32.abs(v) > half.d { return 2.0 }
+    } else {
+        let a = (-half.d - v) / dv
+        let b = (half.d - v) / dv
+        enter = std.f32.max(enter, std.f32.min(a, b))
+        leave = std.f32.min(leave, std.f32.max(a, b))
+        if enter > leave { return 2.0 }
+    }
+    enter
+}

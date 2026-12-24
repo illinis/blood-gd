@@ -8,7 +8,7 @@ priv fn city_blocks(s: [f32], mut blocks: [u32]) {
         let p = structure(n)
         if s[p] != 3.0 || s[p + 5] <= 0.0 { continue }
         let cell = sector(s[p + 1], s[p + 2])
-        blocks[364 + n] = blocks[cell]
+        blocks[1300 + n] = blocks[cell]
         blocks[cell] = (n + 1).to_u32()
     }
 }
@@ -20,83 +20,131 @@ priv fn screened(s: [f32], blocks: [u32], i: u64, target: u64) -> bool {
 }
 
 priv fn screened_line(s: [f32], blocks: [u32], x: f32, y: f32, tx: f32, ty: f32) -> bool {
-    let dx = tx - x
-    let dy = ty - y
-    let length = dx * dx + dy * dy
-    let left = sector_column(std.f32.min(x, tx) - 44.0f32)
-    let right = sector_column(std.f32.max(x, tx) + 44.0f32)
-    let top = sector_row(std.f32.min(y, ty) - 44.0f32) / 26
-    let bottom = sector_row(std.f32.max(y, ty) + 44.0f32) / 26
+    first_wall(s, blocks, x, y, tx, ty) != 0
+}
+
+// Intersect the projected footprints in street coordinates and pick
+// the first hit along the shot, independent of structure/sector order.
+priv fn first_wall(s: [f32], blocks: [u32], x: f32, y: f32, tx: f32, ty: f32) -> u64 {
+    let left = sector_column(std.f32.min(x, tx) - 63.0f32)
+    let right = sector_column(std.f32.max(x, tx) + 63.0f32)
+    let top = sector_row(std.f32.min(y, ty) - 63.0f32) / 50
+    let bottom = sector_row(std.f32.max(y, ty) + 63.0f32) / 50
+    let nearest = 2.0f32
+    let id = 0u64
     for row in top..bottom+1 {
-        let base = row * 26
         for col in left..right+1 {
-            let link = blocks[base + col]
+            let link = blocks[row * 50 + col]
             while link != 0 {
                 let n = link.to_u64() - 1
-                link = blocks[364 + n]
+                link = blocks[1300 + n]
                 let p = structure(n)
-                let u = s[p + 1] - x
-                let v = s[p + 2] - y
-                let r2 = s[p + 3] * s[p + 3]
-                let dot = u * dx + v * dy
-                if dot <= 0.0 || dot >= length { continue }
-                if u * u + v * v <= r2 || (u - dx) * (u - dx) + (v - dy) * (v - dy) <= r2 { continue }
-                let cross = u * dy - v * dx
-                if cross * cross < r2 * length { return true }
+                let t = wall_hit(s, p, x, y, tx, ty)
+                if t == 0.0 || t >= nearest || inside_wall(s, p, tx, ty) { continue }
+                nearest = t
+                id = n + 1
             }
         }
     }
-    false
+    id
 }
 
-// In the last few steps before an intact wall, turn the inward part of
-// the stride along the facade. A free garrison, a soldier leaving a house,
-// or an enemy inside it can be approached directly. The gaps between
-// neighboring footprints form the side streets and passages.
-priv fn street_step(s: [f32], blocks: [u32], j: u64, mut motion: [f32]) {
+// Follow the same side of a facade around its corners even when a nearby
+// ally pushes against the turn. A wall touching the edge of the battlefield
+// only has one way around it. Store signed, one-based building IDs.
+priv fn wall_turn(s: [f32], j: u64, id: u64, dx: f32, dy: f32, vx: f32, vy: f32) -> f32 {
+    let previous = s[73538 + j]
+    if std.f32.abs(previous) == id.to_f32() { return previous }
+    let i = slot(j)
+    let p = structure(id - 1)
+    let side = dx * vy - dy * vx
+    if s[i + 7] >= 0.0 && s[i + 16] == 0.0 {
+        let k = slot(s[i + 7].to_u64())
+        side = dx * (s[k + 1] - s[i + 1]) - dy * (s[k] - s[i])
+    } else if s[i + 16] == 0.0 {
+        // Two opponents approaching head-on must meet around the same
+        // corner. Choosing the same rotation makes them circle forever.
+        side = if (id + s[i + 4].to_u64()) % 2 == 0 { 1.0f32 } else { -1.0f32 }
+    }
+    let half = footprint(s[p + 3])
+    let span = street_u(half.w, half.d) + 10.0f32
+    let depth = street_u(half.d, half.w) + 10.0f32
+    if std.f32.abs(s[p + 1]) + span >= 1830.0 { side = s[p + 1] * dy }
+    if std.f32.abs(s[p + 2]) + depth >= 858.0 { side = -s[p + 2] * dx }
+    if side >= 0.0 { id.to_f32() } else { -id.to_f32() }
+}
+
+// Resolve the final stride after all movement, including blast impulses.
+// Outside troops slide along the walls. Only an assigned window, a freed
+// room after an assault, or an available refuge during panic allows entry.
+priv fn street_step(mut s: [f32], blocks: [u32], j: u64, mut motion: [f32]) {
     let vx = motion[2 * j]
     let vy = motion[2 * j + 1]
     if vx == 0.0 && vy == 0.0 { return }
     let i = slot(j)
     let x = s[i]
     let y = s[i + 1]
+    let h = post(j)
+    let kind = s[i + 5].to_u64()
+    let gap = if heavy(kind) { 8.0f32 } else { 4.25f32 }
     let cell = sector(x, y)
+    let near = false
     for row in 0..3u64 {
-        let left = cell - 27 + row * 26
+        let left = cell - 51 + row * 50
         for col in left..left+3 {
             let link = blocks[col]
             while link != 0 {
-                let n = link.to_u64() - 1
-                link = blocks[364 + n]
-                let p = structure(n)
-                let u = x - s[p + 1]
-                let v = y - s[p + 2]
-                let r = s[p + 3]
-                let d2 = u * u + v * v
-                if d2 > (r + 3.0f32) * (r + 3.0f32) || d2 < r * r { continue }
-                let dot = u * vx + v * vy
-                if dot >= 0.0 { continue }
-                if s[p + 9] != 0.0 && s[p + 9] != s[i + 4] + 1.0f32 { continue }
-                if s[i + 16] == 0.0 && storming(s, j, n + 1) { continue }
-                if s[i + 16] != 2.0 && usable(s[i + 5].to_u64(), true) && admits(s, p, s[i + 4]) { continue }
-                // Use the target to pick a side consistently even if a
-                // nearby ally momentarily pushes in the other direction.
-                let side = u * vy - v * vx
-                if s[i + 7] >= 0.0 && s[i + 16] == 0.0 {
-                    let k = slot(s[i + 7].to_u64())
-                    side = u * (s[k + 1] - y) - v * (s[k] - x)
+                let id = link.to_u64()
+                link = blocks[1300 + id - 1]
+                let p = structure(id - 1)
+                if s[p + 5] <= 0.0 || s[h] == id.to_f32() { continue }
+                let dx = x - s[p + 1]
+                let dy = y - s[p + 2]
+                if std.f32.abs(dx) > 79.0 || std.f32.abs(dy) > 79.0 { continue }
+                if std.f32.abs(s[73538 + j]) == id.to_f32() { near = true }
+                let half = footprint(s[p + 3])
+                let u = street_u(dx, dy)
+                let v = street_v(dx, dy)
+                let du = street_u(vx, vy)
+                let dv = street_v(vx, vy)
+                let a = std.f32.abs(u) - half.w
+                let b = std.f32.abs(v) - half.d
+                let next_u = std.f32.abs(u + du) - half.w
+                let next_v = std.f32.abs(v + dv) - half.d
+                if next_u > gap || next_v > gap { continue }
+                // An occupant who starts crawling may leave the building.
+                if a <= 0.0 && b <= 0.0 { continue }
+                if std.f32.max(next_u, next_v) >= std.f32.max(a, b) { continue }
+                if s[impulse(j)] > 0.0 && s[26] <= s[impulse(j)] + s[impulse(j) + 3] {
+                    // A blast stops at the first intact wall. A body never
+                    // takes a seat or steers itself round a corner.
+                    motion[2 * j] = 0.0
+                    motion[2 * j + 1] = 0.0
+                    return
                 }
-                // A narrow gap against the map boundary is a dead end.
-                // Commit to the inside route for the whole wall, not just
-                // for the last step when the soldier meets the edge.
-                if std.f32.abs(s[p + 1]) + r + 5.0f32 >= 915.0 { side = s[p + 1] * v }
-                if std.f32.abs(s[p + 2]) + r + 5.0f32 >= 429.0 { side = -s[p + 2] * u }
-                let pace = std.f32.sqrt((vx * vx + vy * vy) / d2)
-                let turn = if side >= 0.0 { pace } else { -pace }
-                motion[2 * j] = -v * turn
-                motion[2 * j + 1] = u * turn
-                return
+                if s[h] == 0.0 && s[i + 16] != 2.0 && usable(kind, true) && admits(s, p, s[i + 4]) &&
+                    (s[h + 2] == id.to_f32() || s[i + 16] == 1.0 || storming(s, j, id)) {
+                    if next_u <= 0.0 && next_v <= 0.0 { enter_window(mut s, j, id) }
+                    continue
+                }
+                let turn = wall_turn(s, j, id, dx, dy, vx, vy)
+                s[73538 + j] = turn
+                near = true
+                let pace = std.f32.sqrt(vx * vx + vy * vy)
+                let slide = if turn > 0.0 { pace } else { -pace }
+                if a > b {
+                    du = 0.0
+                    dv = if u > 0.0 { slide } else { -slide }
+                } else {
+                    dv = 0.0
+                    du = if v > 0.0 { -slide } else { slide }
+                }
+                vx = street_v(dv, du)
+                vy = street_u(dv, du)
             }
         }
     }
+    if !near { s[73538 + j] = 0.0 }
+    motion[2 * j] = vx
+    motion[2 * j + 1] = vy
 }

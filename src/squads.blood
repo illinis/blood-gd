@@ -4,7 +4,7 @@ namespace skirmish
 // value is the soldier's position in the file, retained across casualties.
 priv fn member(j: u64) -> u64 { 82538 + j * 2 }
 
-// Members 0..4, acting leader, fit strength, objective x/y, smoke ID/tick,
+// Members 0..4, acting leader, fit strength, waypoint x/y, smoke ID/tick,
 // assault house, throw tick, origin x/y, window, thrower, group mean x/y,
 // approach house, thrower's house/window, detonation tick, approach start.
 priv fn squad(n: u64) -> u64 { 84538 + n * 24 }
@@ -264,22 +264,35 @@ priv fn window_tick(mut s: [f32], mut windows: [u32], mut reserved: [bool]) {
 }
 
 priv fn squad_orders(mut s: [f32], blocks: [u32], mut reports: [u32], columns: [u32], next: [u32]) {
-    let windows = [0u32; 100]
-    let reserved = [false; 100]
+    let windows = [0u32; 400]
+    let reserved = [false; 400]
     let city = s[55] == 1.0
     if city { window_tick(mut s, mut windows, mut reserved) }
+    // One squad at a time approaches each piece of cover. Individuals
+    // can still occupy free seats or use a nearby firing position.
+    let claimed = [false; 412]
+    for n in 0..s[0].to_u64() {
+        let m = maneuver(n)
+        if s[m + 1] > 0.0 && s[m + 2] > s[26] { claimed[s[m + 1].to_u64() - 1] = true }
+    }
     for n in 0..s[0].to_u64() {
         let q = squad(n)
         regroup(mut s, q)
-        if s[q + 6] < 2.0 { continue }
+        if s[q + 6] < 2.0 {
+            s[maneuver(n) + 1] = 0.0
+            continue
+        }
         let leader = s[q + 5].to_u64() - 1
         let i = slot(leader)
         let crossing = s[q + 10] > 0.0 && s[26] - s[q + 10] < 138.0
+        let ex = s[q + 7]
+        let ey = s[q + 8]
         if !crossing {
             let cell = sector(s[i], s[i + 1])
             let enemy = report(s, cell, s[i + 4].to_u64(), mut reports, columns, next)
-            s[q + 7] = s[slot(enemy)]
-            s[q + 8] = s[slot(enemy) + 1]
+            ex = s[slot(enemy)]
+            ey = s[slot(enemy) + 1]
+            squad_route(mut s, n, i, ex, ey, mut claimed, blocks)
         }
         if !city || (s[26] > 1.0 && (s[26].to_u64() + n) % 5 != 0) { continue }
         let point = assault_lead(s, q)
@@ -289,7 +302,7 @@ priv fn squad_orders(mut s: [f32], blocks: [u32], mut reports: [u32], columns: [
         }
         let cleared = s[q + 22] > 0.0 && s[26] - s[q + 22] >= 165.0
         if s[q + 10] == 0.0 && (s[q + 12] == 0.0 || cleared) {
-            street_smoke(mut s, q, point - 1, s[q + 7], s[q + 8], blocks)
+            street_smoke(mut s, q, point - 1, ex, ey, blocks)
         }
     }
 }
@@ -375,6 +388,12 @@ priv fn squad_action(s: [f32], q: u64, j: u64, distance: f32, vx: f32, vy: f32, 
 // search can peel shooters off to nearby windows on either side.
 priv fn march_together(s: [f32], q: u64, j: u64, vx: f32, vy: f32, mut motion: [f32]) -> bool {
     let i = slot(j)
+    let m = maneuver(s[member(j)].to_u64() - 1)
+    if s[m + 3] > s[26] && s[i + 7] < 0.0 {
+        let u = s[q + 7] - s[i]
+        let v = s[q + 8] - s[i + 1]
+        if u * u + v * v < 2304.0 { return true }
+    }
     let lead = slot(s[q + 5].to_u64() - 1)
     let dx = s[lead] - s[i]
     let dy = s[lead + 1] - s[i + 1]
@@ -403,7 +422,8 @@ priv fn march_together(s: [f32], q: u64, j: u64, vx: f32, vy: f32, mut motion: [
         motion[2 * j + 1] = vy * scale
         return true
     }
-    if d2 < 1764.0 { return false }
+    let leash = if heavy(s[i + 5].to_u64()) { 62.0f32 } else { 49.0f32 }
+    if d2 < leash * leash { return false }
     // A manually assembled squad can start much farther apart than
     // the auto-matching radius. Fast units also need a stronger turn.
     let pace = stats(s[i + 5].to_u64()).pace * if (s[i + 13].to_u32() & 2u32) != 0 { 0.42f32 } else { 1.0f32 }

@@ -1,13 +1,13 @@
 namespace skirmish
 
-// routes[100..136] holds three firing positions along each trench or
+// routes[400..436] holds three firing positions along each trench or
 // sandbag wall. Reserve existing occupants before anyone plans a move.
 // A negative route in post(j)+2 remembers a chosen spot between ticks.
 priv fn fieldwork_posts(s: [f32], mut routes: [u32]) {
     for n in 0..12u64 {
-        if s[24100 + 3 * n] != 0.0 { routes[136] = routes[136] | (1u32 << n.to_u32()) }
+        if s[24100 + 3 * n] != 0.0 { routes[436] = routes[436] | (1u32 << n.to_u32()) }
     }
-    if routes[136] == 0 { return }
+    if routes[436] == 0 { return }
     for j in 0..s[25].to_u64() {
         let i = slot(j)
         if s[i + 2] <= 0.0 || s[i + 14] < 1.0 || s[i + 14] > 2.0 { continue }
@@ -16,7 +16,7 @@ priv fn fieldwork_posts(s: [f32], mut routes: [u32]) {
             if s[p] == 0.0 { continue }
             let dy = s[i + 1] - s[p + 2]
             if std.f32.abs(dy) > 34.0 || std.f32.abs(s[i] - s[p + 1] - dy * 0.36f32) > 16.0 { continue }
-            let spot = 100u64 + 3 * n + if dy < -11.0 { 0u64 } else if dy > 11.0 { 2u64 } else { 1u64 }
+            let spot = 400u64 + 3 * n + if dy < -11.0 { 0u64 } else if dy > 11.0 { 2u64 } else { 1u64 }
             routes[spot] = (j + 1).to_u32()
         }
     }
@@ -27,7 +27,7 @@ priv fn fieldwork_posts(s: [f32], mut routes: [u32]) {
 // treating a patient, squad rushes and troops already sheltering indoors.
 priv fn fieldwork_move(mut s: [f32], j: u64, target: u64, reach: f32, closing: bool,
     blocked: bool, mut routes: [u32], mut motion: [f32], blocks: [u32]) -> bool {
-    if routes[136] == 0 || reach <= 40.0 || s[post(j)] > 0.0 { return false }
+    if routes[436] == 0 || reach <= 40.0 || s[post(j)] > 0.0 { return false }
     let i = slot(j)
     let kind = s[i + 5].to_u64()
     if !infantry(kind) { return false }
@@ -48,14 +48,14 @@ priv fn fieldwork_move(mut s: [f32], j: u64, target: u64, reach: f32, closing: b
     let vx = 0.0f32
     let vy = 0.0f32
     for n in 0..12u64 {
-        if (routes[136] & (1u32 << n.to_u32())) == 0 { continue }
+        if (routes[436] & (1u32 << n.to_u32())) == 0 { continue }
         let p = 24100u64 + 3 * n
         if std.f32.abs(s[p + 1] - x) > 112.0 || std.f32.abs(s[p + 2] - y) > 120.0 { continue }
         // Stay on the sheltered lip. The .36 skew follows the same
         // ground line used to draw and protect this section.
         let lip = if fx > 0.0 { -5.0f32 } else { 5.0f32 }
         for k in 0..3u64 {
-            let spot = 100u64 + 3 * n + k
+            let spot = 400u64 + 3 * n + k
             if routes[spot] != 0 && routes[spot] != (j + 1).to_u32() { continue }
             let same = previous == -spot.to_f32()
             if hold && !same { continue }

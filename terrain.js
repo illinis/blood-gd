@@ -1,7 +1,7 @@
-// Bed and actors share Blood's 15-unit bilinear height field. Camera motion
+// Bed and actors share Blood's 30-unit bilinear height field. Camera motion
 // translates the cached projected relief without moving the sand underneath it.
 const Terrain = (() => {
-  const base = 24576, cols = 161, rows = 121, step = 15;
+  const base = 24576, cols = 161, rows = 121, step = 30;
   const light = new Float32Array(cols * rows);
   const horizon = new Float32Array(cols * rows);
   const det = .27 * .27 + .963 * .963;
@@ -153,13 +153,13 @@ const Terrain = (() => {
       let wx = left * ux + py * vx, wy = left * uy + py * vy;
       // Clip the scanline against the bed, especially the empty corners
       // beyond the rotated map on a phone.
-      let first = Math.max(0, Math.floor((-1199 - wx) / dx) + 1);
-      let end = Math.min(width, Math.ceil((1199 - wx) / dx));
+      let first = Math.max(0, Math.floor((-2399 - wx) / dx) + 1);
+      let end = Math.min(width, Math.ceil((2399 - wx) / dx));
       if (portrait) {
-        first = Math.max(first, Math.floor((-899 - wy) / dy) + 1);
-        end = Math.min(end, Math.ceil((899 - wy) / dy));
+        first = Math.max(first, Math.floor((-1799 - wy) / dy) + 1);
+        end = Math.min(end, Math.ceil((1799 - wy) / dy));
       } else {
-        if (Math.abs(wy) >= 899) continue;
+        if (Math.abs(wy) >= 1799) continue;
         scanline(state, wy);
       }
       wx += first * dx;
@@ -182,7 +182,7 @@ const Terrain = (() => {
         previous[x] = screen;
         if (screen < 0 || from >= height) continue;
         const tone = brightness + texture[ripple + ((left+x*stride) & 511)];
-        const edge = Math.min((1199 - Math.abs(wx)) / 245, (899 - Math.abs(wy)) / 325);
+        const edge = Math.min((2399 - Math.abs(wx)) / 245, (1799 - Math.abs(wy)) / 325);
         const alpha = edge >= 1 ? 255 : 255 * edge * edge * (3 - 2 * edge);
         const ink = (alpha << 24) | colors[Math.max(0, Math.min(colors.length - 1, (tone * 4 - 1.5) | 0))];
         for (let row = from; row <= screen && row < height; row++) data[row * width + x] = ink;

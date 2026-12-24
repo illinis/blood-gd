@@ -31,11 +31,13 @@ Scroll, pinch or use **+** and **−** to zoom. Drag open ground or hold **WASD*
 
 Choose **Inspect battlefield** after the fight to examine the ground. Bodies, blood trails, debris, wrecks and blast marks stay where they fell until a reset or rematch. Blood darkens as it dries. A rematch restores the original deployment and rearms placed mines.
 
-During the march, squadmates share a destination and close gaps. The leader slows down for stragglers and another member takes over if the leader falls or panics. Troops can spread out to fight, seek cover or treat the wounded. Following a troop marks the other squad members. A double marker identifies the acting leader.
+Squads start farther apart and take separate routes toward contact. Cavalry swings wide. Infantry look for unclaimed cover along the way and pause on the sheltered side of a building to let squadmates catch up. If the enemy takes that position, the leader looks for another route.
+
+Follow a soldier to mark their squadmates. A double marker identifies the acting leader. Another member takes over if the leader falls or panics.
 
 ### Street fighting in Ashwick
 
-Ashwick starts with 66 intact buildings and 20 ruined lots. Broad avenues and tram lines divide the blocks. Narrow alleys cut between the houses. Each house has four firing positions. Drop riflemen onto a roof to watch an intersection, or place guards in the rubble beside it. Troops that cannot enter a building form up in the nearby streets.
+Ashwick starts with 294 intact buildings and 76 ruined lots. Broad avenues and tram lines divide the blocks. Narrow alleys cut between the houses. Each house has four firing positions. Drop riflemen onto a roof to watch an intersection, or place guards in the rubble beside it. Troops that cannot enter a building form up in the nearby streets.
 
 Ranged troops move from house to house, pausing to check the next street. They hold a window while they have a clear shot. Intervening buildings block direct fire, so troops move up through side streets or take another position. Mortar crews can fire over the roofs.
 
@@ -50,9 +52,10 @@ To try a small encounter, put a few riflemen and a guard on one side of the cent
 
 On Ashwick, Dustfall and Frostline, troops look for nearby firing positions on their own. Panicked soldiers can shelter on the way back to their lines.
 
-- **Windows.** Riflemen, bowmen, crossbows, mages, generals and medics can enter. A pennant marks the occupying army. Each defender gets a separate window. Click one during combat to follow the occupant. Walls reduce incoming ranged damage by 76% and blast damage by 78%.
+- **Walls.** Troops and vehicles must go around intact buildings unless they have a place inside. Shooters can duck behind a corner to reload. A wall between a soldier and an explosion cuts blast damage by 85% and stops the soldier from being thrown.
+- **Windows.** Riflemen, bowmen, crossbows, mages, generals and medics can enter. A pennant marks the occupying army. Each defender gets a separate window. Click one during combat to follow the occupant. An undamaged building cuts incoming ranged damage by 76% and blast damage by 78%. As the walls crumble, defenders become more exposed to gunfire.
 - **Trees.** Two foot soldiers can share a tree. Guards, torchbearers and mortar crews can use trees too. Shooters shift around the trunk as the enemy moves. A tree reduces ranged damage by 40% and blast damage by 28%.
-- **Destruction.** Tank hits and mortar impacts splinter trunks and crack walls. Watch for a health bar after a hit. Fallen trees leave exposed stumps. Collapsed buildings open up new lines of fire and leave rubble. Reset or rematch restores the map. Scenery beyond the playable area stays in the background.
+- **Destruction.** Heavy weapons can break through the first building in their line of fire. Watch for impact flashes, cracks and a health bar. Two direct mortar hits can bring down a house. The collapse injures the garrison and opens a route through the rubble. Tank fire and mortars can also fell trees. Reset or rematch restores the map.
 - **Rubble.** Foot soldiers, including guards, torchbearers and mortar crews, can take cover in existing ruins or move into a newly collapsed house. Rubble reduces ranged damage by 50% and blast damage by 42%.
 - **Blast motion.** Mortars and mines can knock foot soldiers off their feet and throw earlier casualties again. The force falls off with distance and cover. An intact building prevents displacement. Fallen bodies settle at their new positions while the original blood stains remain.
 
@@ -67,7 +70,7 @@ Each default army fields one general, two mortar crews and two field medics. Ope
 
 ## Battlefield conditions
 
-All four battlefields span 1,830 by 858 ground units.
+All four battlefields span 3,660 by 1,716 ground units, four times their original area.
 
 - **Shifting sand.** The desert grid updates ten times per second. Each gust spends four to six seconds carving a hollow and piling sand downwind. Low ripples travel faster than the tallest dunes. Troops slow on steep slopes and angle around deep hollows when they can. During storms, pits and sand sliding onto a soldier can kill. Turning off the storm leaves a gentle, harmless drift.
 - **Snow and trenches.** Frostline opens with five connected sections of trench on each side. Clear them in Fieldworks or press Reset in setup to restore the original lines. Snowfall leaves sight and aim unchanged. Wheel tracks and old craters are scenery.
@@ -125,7 +128,8 @@ Run `node benchmarks/battle.cjs` with the same browser setup to measure all four
 - [landscape.blood](src/landscape.blood) checks the ground along a line of sight, finds exposed targets and adjusts a troop’s path for steep slopes and hollows. [fieldworks.blood](src/fieldworks.blood) reserves three firing positions along each trench or sandbag wall.
 - [command.blood](src/command.blood) distributes torches and selects orders. [ordnance.blood](src/ordnance.blood) resolves timed shell impacts, mines, blast damage and displacement. [ordnance.js](ordnance.js) draws their flight, smoke, flashes and scorch marks.
 - [shelter.blood](src/shelter.blood) assigns windows, reserves nearby cover and resolves damage to buildings and trees. Deployment previews and battle ticks use the same occupancy rules.
-- [urban.blood](src/urban.blood) checks firing lanes and steers troops around intact walls. [ashwick.js](ashwick.js) lays out the city blocks and [streets.js](streets.js) paints the roads and alleys on the same grid.
+- [walls.blood](src/walls.blood) defines building footprints for movement and firing lanes. [urban.blood](src/urban.blood) steers troops around walls. [breach.blood](src/breach.blood) handles intercepted projectiles, structural damage and blast shielding.
+- [maneuver.blood](src/maneuver.blood) picks flanks and reserves cover along each squad’s approach. [ashwick.js](ashwick.js) lays out the city blocks and [streets.js](streets.js) paints the roads and alleys on the same grid.
 - [squads.blood](src/squads.blood) forms squads, coordinates their movement and resolves grenades inside buildings. [smoke.blood](src/smoke.blood) finds street crossings and checks sight lines against expanding smoke. [squad-fx.js](squad-fx.js) draws the throws, clouds and window blasts.
 - [squad-desk.js](squad-desk.js) tracks edits by troop type and serial number. Blood command 3 previews the final squads before the first tick. [squad-placement.js](squad-placement.js) fits the selected formation around troops and cover.
 - [terrain.js](terrain.js) shades the same grid that troops move across. [cover.js](cover.js) draws fortifications, [battlefield.js](battlefield.js) handles placement and time of day, and [aftermath.js](aftermath.js) keeps fallen troops and blood anchored to the shifting ground.

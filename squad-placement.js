@@ -5,7 +5,7 @@
 const SquadPlacement=(()=>{
   function pattern(list,shape) {
     const n=list.length;
-    const gap=list.some(a=>largeUnit(a.kind))?32:26;
+    const gap=list.some(a=>largeUnit(a.kind))?40:32;
     const spread=i=>Math.ceil(i/2)*(i%2?1:-1);
     const slots=list.map((a,i)=>{
       if(shape==='line') return [0,spread(i)];
@@ -41,10 +41,10 @@ const SquadPlacement=(()=>{
     // exclusion circle touching it, including cover with limited capacity.
     const cells=[];
     const col=x=>Math.floor((x+fieldX)/64);
-    const row=y=>Math.floor((y+fieldY)/64)*32;
+    const row=y=>Math.floor((y+fieldY)/64)*64;
     function index(x,y,r,p=0,free=0) {
       const obstacle={x,y,r2:r*r,p,free};
-      for(let b=row(y-r);b<=row(y+r);b+=32) {
+      for(let b=row(y-r);b<=row(y+r);b+=64) {
         for(let i=b+col(x-r);i<=b+col(x+r);i++) (cells[i]??=[]).push(obstacle);
       }
     }
@@ -56,7 +56,7 @@ const SquadPlacement=(()=>{
       // During a drag, the original occupied windows are still in Blood.
       for(const a of list) if(state[a.post]===n+1) free++;
       if(state[p+9] && state[p+9]!==side+1) free=0;
-      index(state[p+1],state[p+2],state[p+3],p,free);
+      index(state[p+1],state[p+2],state[p]===3?80:state[p+3],p,free);
     }
 
     function fit(u,v,flexible) {
@@ -73,9 +73,9 @@ const SquadPlacement=(()=>{
             const distance=(x-b.x)**2+(y-b.y)**2;
             if(!b.p) {
               if(distance<b.r2) continue search;
-            } else if(distance<=b.r2) {
+            } else if(state[b.p]===3 ? Ashwick.insideWall(b.p,x,y,largeUnit(list[i].kind)?10:3) : distance<=b.r2) {
               if(!Scenery.eligible(list[i].kind,state[b.p])) continue search;
-              const taken=result.filter(a=>(a.x-b.x)**2+(a.y-b.y)**2<=b.r2).length;
+              const taken=result.filter(a=>state[b.p]===3 ? Ashwick.insideWall(b.p,a.x,a.y) : (a.x-b.x)**2+(a.y-b.y)**2<=b.r2).length;
               if(taken>=b.free) continue search;
             }
           }

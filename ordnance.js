@@ -109,7 +109,7 @@ const Ordnance=(()=>{
 
   function impact(x,y,tick,mine) {
     // Keep one permanent scorch per patch even under repeated barrages.
-    const key=Math.floor(x/12)+256*Math.floor(y/12);
+    const key=Math.floor(x/12)+512*Math.floor(y/12);
     const old=scars.get(key);
     const seed=Math.abs(key+tick)%60;
     scars.set(key,{x,y,tick,seed,size:mine ? 48 : 62});
@@ -360,6 +360,28 @@ const Ordnance=(()=>{
   function muzzle(g,x,y,heavy) {
     paint(g,flash,x,y,heavy?32:20,heavy?24:14,.65+.32*state[36]);
   }
+  function wallStrike(g,a,age) {
+    const {sx:x,sy}=impactPoint(a), y=sy-10;
+    if(!visible(g,x,y,48)) return;
+    const heavy=mechanical(a.kind) || a.kind===6 || a.kind===9;
+    const t=age/(heavy?16:7);
+    if(t>=1) return;
+    g.save();
+    if(age<4) paint(g,flash,x,y,heavy?42:14,heavy?30:9,1-age*.25);
+    if(!reduceMotion) {
+      const w=(heavy?20:8)*(1+1.4*t);
+      paint(g,clouds[a.j%6].ash,x+wind()*age,y-age*.6,w,w*.8,(1-t)*.72);
+      g.globalAlpha=1-t*t;
+      for(let n=0;n<(heavy?9:3);n++) {
+        const angle=a.j*7+n*2.4;
+        const dx=Math.cos(angle)*(heavy?24:11)*t;
+        const dy=10*t-(heavy?68:26)*t*(1-t)*(.8+.5*Math.sin(angle));
+        g.fillStyle=age<2?'#ffe3a5':n%2?'#483029':'#d9ab71';
+        g.fillRect(Math.round(x+dx),Math.round(y+dy),heavy?3:2,2);
+      }
+    }
+    g.restore();
+  }
   // Smoke from the ruined supply dumps uses the same wind as the shells.
   // Cycle each puff from embers to ash without spawning live game objects.
   function smoulder(g,x,y,seed) {
@@ -380,5 +402,5 @@ const Ordnance=(()=>{
     g.globalCompositeOperation='source-over';
     g.globalAlpha=opacity;
   }
-  return {reset,step,ground,draw,muzzle,smoulder,sprites:{paint,clouds,flash,shade}};
+  return {reset,step,ground,draw,muzzle,wallStrike,smoulder,sprites:{paint,clouds,flash,shade}};
 })();

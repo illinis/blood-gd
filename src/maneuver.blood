@@ -1,0 +1,113 @@
+namespace skirmish
+
+// Each squad remembers a flank on the deployment axis, the cover it is
+// approaching, a deadline for that bound and a short regrouping deadline.
+// Cover IDs 1..400 are objects, 401..412 are trenches and sandbag walls.
+priv fn maneuver(n: u64) -> u64 { 116858 + n * 4 }
+
+priv fn squad_route(mut s: [f32], n: u64, i: u64, ex: f32, ey: f32, mut claimed: [bool], blocks: [u32]) {
+    let q = squad(n)
+    let m = maneuver(n)
+    let x = s[i]
+    let y = s[i + 1]
+    let arm = column_type(s[i + 5].to_u64())
+    if s[m + 2] == 0.0 {
+        // The outer files work around the flanks. Split central files
+        // between the two wings. Mounted troops take a wider approach.
+        let center = s[q + 18]
+        let north = center < -25.0 || (center <= 25.0 && n % 2 == 0)
+        let width = if arm == 2 { 215.0f32 } else { 82.0f32 + (n % 4).to_f32() * 26.0f32 }
+        s[m] = std.f32.clamp(center + if north { -width } else { width }, -815.0f32, 815.0f32)
+    }
+    let dx = ex - x
+    let dy = ey - y
+    let distance = std.f32.sqrt(dx * dx + dy * dy)
+    // At contact, release the objective and let local firing positions,
+    // grenades and charges take over. Keep distant reports approximate.
+    if distance < std.f32.max(180.0f32, s[37] + 12.0f32) {
+        s[q + 7] = std.f32.floor(ex / 64.0f32) * 64.0f32 + 32.0f32
+        s[q + 8] = std.f32.floor(ey / 64.0f32) * 64.0f32 + 32.0f32
+        s[m + 1] = 0.0
+        s[m + 2] = -1.0
+        s[m + 3] = 0.0
+        return
+    }
+    let previous = s[m + 1].to_u64()
+    let u = s[q + 7] - x
+    let v = s[q + 8] - y
+    let approaching = u * dx + v * dy > 0.0 && u * u + v * v > 225.0
+    let lost = false
+    if previous > 0 && previous <= 400 {
+        let p = structure(previous - 1)
+        lost = cover_type(s, p) == 0.0 || (s[p + 9] != 0.0 && s[p + 9] != s[i + 4] + 1.0f32)
+    }
+    if !lost && s[26] < s[m + 2] {
+        if approaching && s[m + 3] == 0.0 { return }
+        if previous > 0 {
+            // Let the point element watch the crossing while the rest
+            // catch up. A new contact interrupts this short pause.
+            if s[m + 3] == 0.0 { s[m + 3] = s[26] + 12.0f32 + (n % 9).to_f32() }
+            if s[m + 3] > s[26] { return }
+        }
+    }
+
+    let nx = dx / distance
+    let ny = dy / distance
+    // Limit the turn so every bound advances towards the contact, even
+    // if the opposing line is now moving across the squad's original lane.
+    let room = std.f32.clamp((distance - 180.0f32) / 240.0f32, 0.0f32, 1.0f32)
+    let turn = nx * room * std.f32.clamp((s[m] - y - dy * 0.32f32) / 210.0f32, -0.8f32, 0.8f32)
+    let stride = std.f32.min(165.0f32, distance * 0.6f32)
+    s[q + 7] = std.f32.clamp(x + stride * (nx - turn * ny), -1830.0f32, 1830.0f32)
+    s[q + 8] = std.f32.clamp(y + stride * (ny + turn * nx), -858.0f32, 858.0f32)
+    s[m + 1] = 0.0
+    s[m + 2] = s[26] + 100.0f32 + (n % 31).to_f32()
+    s[m + 3] = 0.0
+    // A stalled approach gets a whole bound in the open before trying
+    // again. Fast columns use their flanking routes without waiting.
+    if (arm != 1 && arm != 4) || (previous > 0 && approaching) { return }
+
+    // Only survey terrain when setting a new waypoint. A direct path to
+    // the protected side matters more than the distance to the centre.
+    let count = s[54].to_u64()
+    let best = 18500.0f32
+    for k in 0..count+12 {
+        let bank = k >= count
+        let id = if bank { 400 + k - count } else { k }
+        if claimed[id] || previous == id + 1 { continue }
+        let p = if bank { 24100 + (k - count) * 3 } else { structure(k) }
+        if s[p] == 0.0 { continue }
+        let tx = s[p + 1]
+        let ty = s[p + 2]
+        if std.f32.abs(tx - x) > 320.0 || std.f32.abs(ty - y) > 320.0 { continue }
+        let cover = if bank { s[p] } else { cover_type(s, p) }
+        if cover == 0.0 || (arm == 4 && cover != 3.0) || (!bank && !admits(s, p, s[i + 4])) { continue }
+        if cover == 3.0 {
+            // Stop short of the sheltered wall. Shooters can peel off to
+            // available windows while the guards move around the corner.
+            let hit = wall_hit(s, p, tx - nx * 80.0f32, ty - ny * 80.0f32, tx, ty)
+            if hit > 1.0 { continue }
+            let back = 80.0f32 * (1.0f32 - hit) + if arm == 4 { 14.0f32 } else { 9.0f32 }
+            tx -= nx * back
+            ty -= ny * back
+        }
+        if std.f32.abs(tx) > 1830.0 || std.f32.abs(ty) > 858.0 { continue }
+        let a = tx - x
+        let b = ty - y
+        let advance = a * nx + b * ny
+        if advance < 65.0 || advance > 242.0 || advance > distance - 74.0f32 { continue }
+        let across = b * nx - a * ny
+        if std.f32.abs(across) > advance * 0.95f32 { continue }
+        let error = across - turn * advance
+        let score = (advance - 145.0f32) * (advance - 145.0f32) + error * error
+        if cover == 4.0 { score += 2400.0 }
+        if score >= best || (s[33] == 1.0 && ground(s, tx, ty) < -5.0) { continue }
+        if count > 0 && screened_line(s, blocks, x, y, tx, ty) { continue }
+        best = score
+        s[q + 7] = tx
+        s[q + 8] = ty
+        s[m + 1] = (id + 1).to_f32()
+        s[m + 2] = s[26] + 120.0f32 + 2.0f32 * advance
+    }
+    if s[m + 1] > 0.0 { claimed[s[m + 1].to_u64() - 1] = true }
+}

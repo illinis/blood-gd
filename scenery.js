@@ -5,7 +5,7 @@
 const Scenery = (() => {
   const images = new Map();
   const anchor = 112;
-  const active=[];
+  const active=[],visible=[];
   let items=[];
 
   function layout(winter) {
@@ -29,7 +29,7 @@ const Scenery = (() => {
     if (winter) {
       // The feeder line follows the bend of the eastern road, interrupted
       // at the front. Only the low snapped stumps remain near the crossing.
-      for (let y=-696; y<=696; y+=116) {
+      for (let y=-1044; y<=1044; y+=116) {
         const x = 128-.56*y+65*Math.sin(y/156+.2);
         if (y) add('pole',x,y,Math.abs(y)<200?1:0);
       }
@@ -82,12 +82,60 @@ const Scenery = (() => {
       add('rubble',-65,496);
     }
     for (const s of [-1,1]) {
+      // Forward compounds leave the middle clear, with a broken line of
+      // trees and a ruined flank for squads to cross in short bounds.
+      const at=(kind,x,y,variant=0,smoke=0)=>add(kind,s*x,s*y,variant,smoke);
+      const copse=(x,y,trees)=>grove(s*x,s*y,trees.map(([u,v])=>[u*s,v*s]));
+      const lodge=winter?'shed':'house', depot=winter?'hall':'house';
+      at(lodge,251,-109,1);
+      at(winter?'stores':'rubble',282,93);
+      copse(207,47,[[0,0],[17,47],[60,-25]]);
+      copse(305,-180,[[0,0],[47,13]]);
+      at(lodge,641,122,winter?1:2);
+      at('stores',674,188);
+      copse(618,-149,[[0,0],[38,-54],[71,6]]);
+
+      // Rear depots with a service lane on each side. Low buildings by
+      // the outer roads give a flank advance intermittent solid cover.
       add(winter?'hall':'house',s*1015,s*166,s===1?0:1);
       add(winter?'shed':'rubble',s*988,-s*202);
       add('stores',s*971,s*54);
       grove(s*830,-s*451,[[0,0],[-31,52],[27,31],[35,78]]);
       grove(s*975,-s*80,[[0,0],[45,25],[52,-31]]);
       grove(s*716,s*414,[[0,0],[56,56],[77,-36]]);
+      at(lodge,771,-267,1);
+      at(depot,1118,-508);
+      at(lodge,1206,-390,1);
+      at('stores',1136,-419,1,17);
+      copse(1027,-565,[[0,0],[48,-33],[92,-24],[137,-52]]);
+      copse(1186,102,[[0,0],[60,-24],[24,54]]);
+      at(lodge,111,670,1);
+      copse(189,588,[[0,0],[36,36],[66,-5]]);
+      at(winter?'stores':'rubble',451,711);
+      copse(572,613,[[0,0],[43,13],[56,75]]);
+      at(lodge,835,733,1);
+      at(depot,1337,514);
+      at(lodge,1473,454,1);
+      at('stores',1387,607,1);
+      copse(1495,621,[[0,0],[14,-57],[74,-29],[114,9]]);
+      at(depot,1655,-112);
+      at(lodge,1563,-228,1);
+      at('stores',1697,-209,1);
+      copse(1722,73,[[0,0],[-45,17],[16,55]]);
+      at(winter?'shed':'rubble',1576,-689);
+      copse(1483,-614,[[0,0],[-52,-10],[-62,30]]);
+      if(winter) {
+        at('shed',474,-639);
+        copse(620,-547,[[0,0],[12,-41],[-38,40],[66,-33],[98,-76]]);
+        copse(1175,667,[[0,0],[-38,32],[-69,-5],[-45,-78],[-90,-62]]);
+        copse(1365,-96,[[0,0],[32,63],[67,-24],[96,39]]);
+      } else {
+        at('house',536,-670,2);
+        at('rubble',640,-567,1);
+        copse(652,-707,[[0,0],[24,58],[85,-9]]);
+        at('house',1323,-63,1);
+        at('rubble',1392,41);
+      }
     }
     return items;
   }
@@ -103,26 +151,26 @@ const Scenery = (() => {
   const heights=[42,38,44,31,29,46,32,39], peaks=[13,14,0,11,10,0,12,16];
   const cityPlot=kind=>kind==='block' || kind==='ruins';
   function dimensions(kind,variant,portrait=false) {
-    if(cityPlot(kind)) return portrait?[62,78,heights[variant]]:[78,62,heights[variant]];
-    if(kind==='house') return variant?[64,51,38]:[82,60,29];
-    if(kind==='hall') return [111,55,34];
-    if(kind==='shed') return [69,41,24];
-    return null;
+    const size=cityPlot(kind)?[78,62,heights[variant]]:
+      kind==='house'?(variant?[64,51,38]:[82,60,29]):
+      kind==='hall'?[111,55,34]:kind==='shed'?[69,41,24]:null;
+    return portrait && size ? [size[1],size[0],size[2]] : size;
   }
 
   function prepare(state,winter) {
     active.length=0;
     items=winter || state[33] || isCity()?layout(winter):[];
-    state.fill(0,structuresAt,structuresAt+100*structureStride);
+    state.fill(0,structuresAt,structuresAt+400*structureStride);
     for(const obj of items) {
       const {kind,variant,x,y}=obj;
       if(Math.abs(x)>fieldX || Math.abs(y)>fieldY) continue;
       const size=dimensions(kind,variant), rubble=kind==='ruins' || kind==='rubble';
       if(!size && !rubble && !['fir','bare','date'].includes(kind)) continue;
-      if(active.length>=100) throw new Error('Battlefield has more than 100 cover positions');
+      if(active.length>=400) throw new Error('Battlefield has more than 400 cover positions');
       obj.p=structuresAt+active.length*structureStride;
       obj.occupants=[];
-      const radius=kind==='block'?38:kind==='hall'?42:kind==='rubble'?28:size?34:19;
+      const radius=kind==='block'?38:kind==='hall'?42:kind==='shed'?32:
+        kind==='house'?(variant?33:34):kind==='rubble'?28:size?34:19;
       const capacity=rubble?3:size?Math.min(4,Math.floor(size[0]/18)):2;
       state.set([rubble?5:size?3:4,x,y,radius,capacity],obj.p);
       active.push(obj);
@@ -136,24 +184,24 @@ const Scenery = (() => {
 
   // Portrait rotates the camera past the street corner. The long and
   // short faces swap so the foundation stays on its original city lot.
-  function angle(kind,portrait) {
-    if(cityPlot(kind)) return portrait ? .963*Math.sqrt(.75)-.27*.5 : Math.sqrt(.75);
-    return portrait ? .73 : .86;
+  function angle(portrait) {
+    return portrait ? .963*Math.sqrt(.75)-.27*.5 : Math.sqrt(.75);
   }
 
   // Match the same front plane used in facade(). A hall leaves its two
   // outermost windows empty. Portrait mode changes the wall's projection.
   function windowCenter(obj,n,portrait) {
     const [w,d]=dimensions(obj.kind,obj.variant,portrait);
-    const c=angle(obj.kind,portrait),s=Math.sqrt(1-c*c);
+    const c=angle(portrait),s=Math.sqrt(1-c*c);
     if(obj.kind==='block') {
       // Two apertures on each wall. The street door is in the middle.
       const u=n<2 ? w*(n? .28 : -.28) : w*.5;
       const v=n<2 ? d*.5 : d*(n===2 ? .28 : -.28);
       return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-14)];
     }
-    const count=Math.floor(w/18);
-    const u=w*((n+(count>4?1:0)+.5)/count-.5),v=d/2;
+    const length=portrait?d:w, count=Math.floor(length/18);
+    const along=length*((n+(count>4?1:0)+.5)/count-.5);
+    const u=portrait?w/2:along,v=portrait?along:d/2;
     return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-14)];
   }
 
@@ -174,13 +222,13 @@ const Scenery = (() => {
   // Intersect a screen column with the footprint on each street axis,
   // then lift the back edge to the roof. Adjacent lots overlap in screen
   // space, so rectangular hit boxes alone can select the wrong house.
-  function insideBlock(obj,u,v) {
+  function insideBlock(obj,u,v,groundDepth=-Infinity) {
     const [w,d,h]=dimensions(obj.kind,obj.variant,portrait);
-    const c=angle(obj.kind,portrait),s=Math.sqrt(1-c*c), pitch=portrait ? .66 : .5;
+    const c=angle(portrait),s=Math.sqrt(1-c*c), pitch=portrait ? .66 : .5;
     const back=Math.max((-w/2-c*u)/s,(-d/2+s*u)/c);
     const front=Math.min((w/2-c*u)/s,(d/2+s*u)/c);
-    const high=obj.kind==='ruins'?23:h+peaks[obj.variant];
-    return back<=front && v>=pitch*back-high && v<=pitch*front+2;
+    const high=obj.kind==='ruins'?23:h+(obj.kind==='block'?peaks[obj.variant]:10);
+    return back<=front && groundDepth<=pitch*back && v>=pitch*back-high && v<=pitch*front+2;
   }
 
   function pick(point,side) {
@@ -192,7 +240,7 @@ const Scenery = (() => {
       const [width,above,below]=bounds[obj.kind];
       const u=point.sx-x, v=point.sy-y;
       if(Math.abs(u)>width+4 || v< -above-4 || v>below+7) continue;
-      if(cityPlot(obj.kind) && !insideBlock(obj,u,v)) continue;
+      if((cityPlot(obj.kind) || state[p]===3) && !insideBlock(obj,u,v)) continue;
       const d2=u*u+(v+above*.4)**2;
       if(d2<best) { best=d2; chosen=p; }
     }
@@ -205,7 +253,7 @@ const Scenery = (() => {
     const canvas = document.createElement('canvas');
     canvas.width=canvas.height=224;
     const g = canvas.getContext('2d');
-    const pitch = portrait ? .66 : .5, c = angle(kind,portrait), s = Math.sqrt(1-c*c);
+    const pitch = portrait ? .66 : .5, c = angle(portrait), s = Math.sqrt(1-c*c);
     const urban = cityPlot(kind);
     const P = (x,y,z=0)=>[c*x-s*y,pitch*(s*x+c*y)-z];
     const base = ()=>g.setTransform(1,0,0,1,anchor,anchor);
@@ -282,7 +330,7 @@ const Scenery = (() => {
         for(let n=0;n<75;n++) {
           rect(n%3?'#23131538':'#ffe5b42e',rand()*(length-4),rand()*(h-2),1+rand()*3,1+rand());
         }
-        if(side===2) {
+        if(side===(portrait?1:2)) {
           const door=winter?length*.59:13;
           const x=(length-door)/2;
           rect(dark,x,h-21,door,21);
@@ -296,9 +344,9 @@ const Scenery = (() => {
           }
           continue;
         }
-        const count=Math.floor(w/18);
+        const count=Math.floor(length/18);
         for(let n=0;n<count;n++) {
-          const x=w/count*(n+.5)-7, y=h-20;
+          const x=length/count*(n+.5)-7, y=h-20;
           rect('#272323',x,y,14,12);
           rect(winter?'#90a0b1':'#665448',x+1,y+2,12,5);
           rect(dark,x+6,y,1,12);
@@ -480,7 +528,7 @@ const Scenery = (() => {
     }
 
     function adobe() {
-      const [w,d,h]=dimensions(kind,variant);
+      const [w,d,h]=dimensions(kind,variant,portrait);
       const x=-w/2,y=-d/2;
       footing(w,d,h);
       facade(w,d,h);
@@ -522,7 +570,7 @@ const Scenery = (() => {
       }
     }
     function depot() {
-      const hall=kind==='hall',[w,d,h]=dimensions(kind,variant);
+      const hall=kind==='hall',[w,d,h]=dimensions(kind,variant,portrait);
       const x=-w/2,y=-d/2,peak=hall?12:7;
       footing(w,d,h);
       facade(w,d,h);
@@ -545,7 +593,7 @@ const Scenery = (() => {
       base();
       stroke('#f7fbfd',2,P(x-3,0,h+peak),P(-x+3,0,h+peak));
       for(let i=0;i<(hall?3:1);i++) {
-        const p=x+18+i*31;
+        const p=x+w*(i+.5)/(hall?3:1)-3;
         box(p,4,h+peak-3,6,6,9,iron);
         box(p-1,3,h+peak+6,8,8,2,snow);
       }
@@ -736,6 +784,7 @@ const Scenery = (() => {
   };
   function opacity(obj,x,y,live) {
     const [width,above,below]=bounds[obj.kind];
+    const wall=obj.p && state[obj.p]===3;
     // Find the vertical fade band in the pre-sorted list of visible troops.
     let lo=0, hi=live.length;
     while(lo<hi) {
@@ -743,15 +792,35 @@ const Scenery = (() => {
       if(live[mid].sy<=y+9-above-18) lo=mid+1;
       else hi=mid;
     }
-    let gap=18;
+    let gap=18, reveal=false;
+    obj.occluding=false;
     for(let i=lo;i<live.length;i++) {
       const a=live[i];
       const dy=a.sy-9-y;
       if(dy>=below+gap) break;
       const dx=Math.abs(a.sx-x)-width;
-      if(dx>=gap) continue;
+      if(dx>gap) continue;
+      if(wall && dx<=0) {
+        // A model on the near pavement may overlap the wall in screen
+        // space. Test its feet in world space and its torso against the
+        // projected facade so only troops on the far side fade.
+        const [,depth]=project(a.x-obj.x,a.y-obj.y);
+        if(insideBlock(obj,a.sx-x,dy,depth)) {
+          a.occluded=true;
+          obj.occluding=true;
+          if(a===Camera.target || selection.includes(a)) reveal=true;
+        }
+      }
       gap=Math.min(gap,Math.max(dx,dy-below,-dy-above));
-      if(gap<=0) break;
+      if(gap<=0) {
+        if(!wall) break;
+        gap=0;
+      }
+    }
+    if(wall) {
+      if(reveal) return .44;
+      if(obj.occluding) return phase==='running' ? .92 : .71;
+      return 1;
     }
     const min=cityPlot(obj.kind) ? (obj.occupants?.length ? .89 : .62)
       : obj.p ? (obj.occupants.length ? .83 : .48) : .26;
@@ -844,7 +913,8 @@ const Scenery = (() => {
         }
       }
     }
-    if(hp>0 && hp<1 && (phase==='paused' || tick-state[p+6]<40)) {
+    const inspect=phase==='paused' && state[p]===3 && (obj.occluding || obj.occupants.length);
+    if(hp>0 && (inspect || (hp<1 && (phase==='paused' || tick-state[p+6]<40)))) {
       const top=y-h-(obj.occupants.length && state[p]===3 ? 19 : 6);
       g.fillStyle='#181511';
       g.fillRect(x-13,top,26,4);
@@ -945,6 +1015,8 @@ const Scenery = (() => {
 
   function draw(ctx,state,winter,portrait,fxTick,live) {
     if(!items.length) return;
+    visible.length=0;
+    for(const a of live) a.occluded=false;
     const {width,height}=ctx.canvas;
     const soldier=phase==='setup' && selection.length===1?selection[0]:phase==='paused'?Camera.target:null;
     for(const obj of active) obj.occupants.length=0;
@@ -960,20 +1032,23 @@ const Scenery = (() => {
       const [u,v]=screenAt(obj.x,obj.y);
       const x=obj.sx=Math.round(u),y=obj.sy=Math.round(v);
       obj.lamps=null;
-      obj.image=null;
       if(x < -anchor || y < -anchor || x>width+anchor || y>height+anchor) continue;
+      visible.push(obj);
       const p=obj.p, fallen=p && state[p+7]>0;
       const hp=p && state[p]!==5 ? state[p+5]/(state[p]===3?90:32) : 1;
       const stage=fallen?3:hp===1?0:hp>.46?1:2;
       obj.image=sprite(obj,winter,portrait,stage);
       obj.hp=hp;
       obj.brightness=fallen?1:opacity(obj,x,y,live);
+      if(!p && cityPlot(obj.kind)) {
+        const edge=Math.max(Math.abs(obj.x)-fieldX,Math.abs(obj.y)-fieldY);
+        obj.brightness*=Math.max(0,1-edge/540);
+      }
       if(sun.opacity) castShadow(ctx,obj,sun);
     }
-    items.sort((a,b)=>a.sy-b.sy);
-    for(const obj of items) {
+    visible.sort((a,b)=>a.sy-b.sy);
+    for(const obj of visible) {
       const {sx:x,sy:y,p,hp,image}=obj;
-      if(!image) continue;
       ctx.globalAlpha=obj.brightness;
       if(p && state[p+7]>0) {
         const age=fxTick-state[p+7];
@@ -987,22 +1062,22 @@ const Scenery = (() => {
       if(!p) continue;
       if(state[p]===3 && obj.occupants.length) garrison(ctx,obj,portrait,fxTick);
       if(hp<1) fragments(ctx,obj,winter,fxTick-state[p+6],false);
-      if(soldier || hp<1) markers(ctx,obj,soldier,hp,fxTick);
+      if(soldier || hp<1 || phase==='paused') markers(ctx,obj,soldier,hp,fxTick);
     }
     ctx.restore();
   }
   function lights(ctx) {
     ctx.save();
     ctx.globalCompositeOperation='lighter';
-    for(let i=0;i<items.length;i++) {
-      const obj=items[i];
+    for(let i=0;i<visible.length;i++) {
+      const obj=visible[i];
       if(!obj.lamps) continue;
       ctx.globalAlpha=state[36]*obj.brightness*.84;
       for(const lamp of obj.lamps) {
         const x=obj.sx+lamp.x,y=obj.sy+lamp.y;
         let visible=true;
-        for(let k=i+1;k<items.length;k++) {
-          const next=items[k];
+        for(let k=i+1;k<visible.length;k++) {
+          const next=visible[k];
           if(next.sy>y+100) break;
           if(next.kind!=='block' || Math.abs(x-next.sx)>52 || (next.p && !state[next.p+5])) continue;
           if(insideBlock(next,x-next.sx,y-next.sy)) { visible=false; break; }
