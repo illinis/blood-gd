@@ -9,16 +9,33 @@ priv fn member(j: u64) -> u64 { 82538 + j * 2 }
 // approach house, thrower's house/window, detonation tick, approach start.
 priv fn squad(n: u64) -> u64 { 84538 + n * 24 }
 
+// Infantry, cavalry, beasts and machines each form their own files.
+// Generals, mortar crews and medics work independently unless assigned.
+priv fn column_type(kind: u64) -> u32 {
+    if kind >= 17 { return 0u32 }
+    if infantry(kind) { return 1u32 }
+    if kind == 2 || kind == 5 { return 2u32 }
+    if machine(kind) { return 4u32 }
+    3u32
+}
+
 priv fn line_troop(s: [f32], j: u64) -> bool {
-    let kind = s[slot(j) + 5].to_u64()
-    kind < 17 && infantry(kind) && s[member(j)] == 0.0
+    column_type(s[slot(j) + 5].to_u64()) == 1
 }
 
 // Match from the final, player-edited deployment. Never pull a lone picket
 // across town to fill a file. Prefer a shooter for the first guard's partner.
 priv fn form_squads(mut s: [f32]) {
-    for first in 0..s[25].to_u64() {
-        if !line_troop(s, first) { continue }
+    let count = s[25].to_u64()
+    let categories = [0u32; 1000]
+    for j in 0..count {
+        if s[member(j)] == 0.0 {
+            categories[j] = column_type(s[slot(j) + 5].to_u64())
+        }
+    }
+    for first in 0..count {
+        let column = categories[first]
+        if column == 0 { continue }
         let i = slot(first)
         let end = if s[i + 4] == 0.0 { s[32].to_u64() } else { s[25].to_u64() }
         let q = squad(s[0].to_u64())
@@ -26,7 +43,7 @@ priv fn form_squads(mut s: [f32]) {
             let best = end
             let score = 20000.0f32
             for j in first+1..end {
-                if !line_troop(s, j) { continue }
+                if categories[j] != column { continue }
                 let k = slot(j)
                 let dx = s[k] - s[i]
                 let dy = s[k + 1] - s[i + 1]
@@ -47,8 +64,61 @@ priv fn form_squads(mut s: [f32]) {
             s[q + rank] = (best + 1).to_f32()
             s[member(best)] = s[0]
             s[member(best) + 1] = rank.to_f32()
+            categories[best] = 0
         }
     }
+}
+
+// Deployment command 3 accepts an ID and zero-based rank per troop.
+// -1 reserves an independent unit and 0 requests automatic grouping.
+// Validate all edits before replacing the previous preview. Sparse input
+// IDs are compacted so gameplay only scans squads that actually exist.
+priv fn preview_squads(mut s: [f32]) -> bool {
+    let count = s[25].to_u64()
+    let ranks = [0u32; 1000]
+    let ids = [0u32; 1000]
+    let groups = 0u32
+    for j in 0..count {
+        let h = member(j)
+        let key = s[h]
+        if key == -1.0 || key == 0.0 { continue }
+        if !(key >= 1.0 && key <= 1000.0) || key.to_u64().to_f32() != key { return false }
+        let rank = s[h + 1]
+        if !(rank >= 0.0 && rank < 5.0) || rank.to_u32().to_f32() != rank { return false }
+        let index = key.to_u64() - 1
+        let bit = 1u32 << rank.to_u32()
+        let side = s[slot(j) + 4].to_u32() << 5u32
+        if ids[index] == 0 {
+            groups += 1
+            ids[index] = groups
+            ranks[index] = side
+        }
+        if (ranks[index] & 32u32) != side || (ranks[index] & bit) != 0 { return false }
+        ranks[index] = ranks[index] | bit
+    }
+    for n in 0..1000u64 {
+        // A full prefix of occupied ranks (1, 3, 7, 15 or 31) has no gaps.
+        let mask = ranks[n] & 31u32
+        if (mask & (mask + 1u32)) != 0 { return false }
+    }
+    for p in squad(0)..squad(1000) { s[p] = 0.0 }
+    s[0] = groups.to_f32()
+    for j in 0..count {
+        let h = member(j)
+        if s[h] <= 0.0 {
+            s[h + 1] = 0.0
+            continue
+        }
+        let id = ids[s[h].to_u64() - 1]
+        s[h] = id.to_f32()
+        s[squad(id.to_u64() - 1) + s[h + 1].to_u64()] = (j + 1).to_f32()
+    }
+    form_squads(mut s)
+    for j in 0..count {
+        if s[member(j)] < 0.0 { s[member(j)] = 0.0 }
+    }
+    for n in 0..s[0].to_u64() { regroup(mut s, squad(n)) }
+    true
 }
 
 priv fn ready(s: [f32], j: u64) -> bool {
@@ -76,6 +146,21 @@ priv fn regroup(mut s: [f32], q: u64) {
         s[q + 17] = x / count
         s[q + 18] = y / count
     }
+}
+
+// A mixed squad keeps the player's leader, but only fit foot troops
+// carry out street tactics. One throws while a partner covers them.
+priv fn assault_lead(s: [f32], q: u64) -> u64 {
+    let count = 0u64
+    let lead = 0u64
+    for rank in 0..5u64 {
+        if s[q + rank] == 0.0 { break }
+        let j = s[q + rank].to_u64() - 1
+        if !line_troop(s, j) || !ready(s, j) { continue }
+        if count == 0 || s[q + 5] == s[q + rank] { lead = j }
+        count += 1
+    }
+    if count >= 2 { lead + 1 } else { 0u64 }
 }
 
 // The grenade stays with the room, not the defender. Recheck occupancy
@@ -123,7 +208,7 @@ priv fn find_window(mut s: [f32], q: u64, blocks: [u32], windows: [u32], mut res
             let u = s[p + 1] - s[i]
             let v = s[p + 2] - s[i + 1]
             let d2 = u * u + v * v
-            if d2 >= nearest || d2 < 100.0 || !ready(s, j) || (s[i + 13].to_u32() & 1u32) != 0 { continue }
+            if d2 >= nearest || d2 < 100.0 || !line_troop(s, j) || !ready(s, j) || (s[i + 13].to_u32() & 1u32) != 0 { continue }
             if screened(s, blocks, i, p + 1) { continue }
             if d2 > 4096.0 && obscured(s, i, p + 1) { continue }
             nearest = d2
@@ -154,9 +239,7 @@ priv fn find_window(mut s: [f32], q: u64, blocks: [u32], windows: [u32], mut res
     s[2] += 1.0
 }
 
-priv fn squad_orders(mut s: [f32], blocks: [u32], mut reports: [u32], columns: [u32], next: [u32]) {
-    let windows = [0u32; 100]
-    let reserved = [false; 100]
+priv fn window_tick(mut s: [f32], mut windows: [u32], mut reserved: [bool]) {
     for j in 0..s[25].to_u64() {
         if s[slot(j) + 14] == 3.0 {
             windows[s[post(j)].to_u64() - 1] = (j + 1).to_u32()
@@ -178,6 +261,13 @@ priv fn squad_orders(mut s: [f32], blocks: [u32], mut reports: [u32], columns: [
         if age == 26.0 { detonate(mut s, q) }
         if age < 95.0 { reserved[s[q + 11].to_u64() - 1] = true }
     }
+}
+
+priv fn squad_orders(mut s: [f32], blocks: [u32], mut reports: [u32], columns: [u32], next: [u32]) {
+    let windows = [0u32; 100]
+    let reserved = [false; 100]
+    let city = s[55] == 1.0
+    if city { window_tick(mut s, mut windows, mut reserved) }
     for n in 0..s[0].to_u64() {
         let q = squad(n)
         regroup(mut s, q)
@@ -191,13 +281,15 @@ priv fn squad_orders(mut s: [f32], blocks: [u32], mut reports: [u32], columns: [
             s[q + 7] = s[slot(enemy)]
             s[q + 8] = s[slot(enemy) + 1]
         }
-        if s[26] > 1.0 && (s[26].to_u64() + n) % 5 != 0 { continue }
+        if !city || (s[26] > 1.0 && (s[26].to_u64() + n) % 5 != 0) { continue }
+        let point = assault_lead(s, q)
+        if point == 0 { continue }
         if s[q + 12] == 0.0 && (!crossing || s[26] - s[q + 10] >= 26.0) {
             find_window(mut s, q, blocks, windows, mut reserved)
         }
         let cleared = s[q + 22] > 0.0 && s[26] - s[q + 22] >= 165.0
         if s[q + 10] == 0.0 && (s[q + 12] == 0.0 || cleared) {
-            street_smoke(mut s, q, leader, s[q + 7], s[q + 8], blocks)
+            street_smoke(mut s, q, point - 1, s[q + 7], s[q + 8], blocks)
         }
     }
 }
@@ -218,7 +310,7 @@ priv fn rush(s: [f32], j: u64, dx: f32, dy: f32, vx: f32, vy: f32, mut motion: [
 
 priv fn storming(s: [f32], j: u64, house: u64) -> bool {
     let id = s[member(j)].to_u64()
-    if id == 0 { return false }
+    if id == 0 || !line_troop(s, j) { return false }
     let q = squad(id - 1)
     s[q + 11] == house.to_f32() && s[q + 22] > 0.0 && s[26] - s[q + 22] < 165.0
 }
@@ -290,17 +382,34 @@ priv fn march_together(s: [f32], q: u64, j: u64, vx: f32, vy: f32, mut motion: [
     if lead == i {
         let x = s[q + 17] - s[i]
         let y = s[q + 18] - s[i + 1]
-        if x * x + y * y <= 1225.0 { return false }
-        let scale = 0.72f32 / std.f32.max(1.0f32, std.f32.sqrt(vx * vx + vy * vy))
+        // Mixed squads can pair a fast leader with slow armour. Pace
+        // the march to those actually behind, leaving anyone in retreat
+        // to regroup independently. A leader at the rear can catch up.
+        let limit = 1.0f32
+        for r in 0..5u64 {
+            if s[q + r] == 0.0 { break }
+            let other = s[q + r].to_u64() - 1
+            let k = slot(other)
+            let u = s[k] - s[i]
+            let v = s[k + 1] - s[i + 1]
+            if u * u + v * v < 2500.0 || u * vx + v * vy >= 0.0 || !ready(s, other) { continue }
+            let pace = stats(s[k + 5].to_u64()).pace
+            if (s[k + 13].to_u32() & 2u32) != 0 { pace *= 0.42 }
+            limit = std.f32.min(limit, pace)
+        }
+        if limit == 1.0 && x * x + y * y <= 1225.0 { return false }
+        let scale = 0.72f32 * limit / std.f32.max(limit, std.f32.sqrt(vx * vx + vy * vy))
         motion[2 * j] = vx * scale
         motion[2 * j + 1] = vy * scale
         return true
     }
-    if d2 < 1764.0 || d2 > 48400.0 { return false }
-    let pull = 0.85f32 / std.f32.sqrt(d2)
+    if d2 < 1764.0 { return false }
+    // A manually assembled squad can start much farther apart than
+    // the auto-matching radius. Fast units also need a stronger turn.
+    let pace = stats(s[i + 5].to_u64()).pace * if (s[i + 13].to_u32() & 2u32) != 0 { 0.42f32 } else { 1.0f32 }
+    let pull = std.f32.max(0.85f32, pace * 1.05f32) / std.f32.sqrt(d2)
     let x = vx + dx * pull
     let y = vy + dy * pull
-    let pace = stats(s[i + 5].to_u64()).pace * if (s[i + 13].to_u32() & 2u32) != 0 { 0.42f32 } else { 1.0f32 }
     let scale = pace / std.f32.max(pace, std.f32.sqrt(x * x + y * y))
     motion[2 * j] = x * scale
     motion[2 * j + 1] = y * scale

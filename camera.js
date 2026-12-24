@@ -71,7 +71,7 @@ const Camera=(()=>{
 
   function resize() {
     if (!editor.hidden) positionEditor();
-    top=phase==='setup'?Math.max($('.map-tools').getBoundingClientRect().bottom,
+    top=phase==='setup'?Math.max($(Squads.placing?'#squad-place':'.map-tools').getBoundingClientRect().bottom,
       $('#conditions').getBoundingClientRect().bottom):$('#score').getBoundingClientRect().bottom;
     bottom=$('#dock').getBoundingClientRect().top;
     const vertical=innerHeight>innerWidth*1.16;

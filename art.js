@@ -57,6 +57,13 @@ const Art = (() => {
       rect(3,9,4,6); rect(2,11,7,4); rect(1,13,5,4);
       rect(7,12,3,2,'#ab946e'); rect(3,15,4,1,'#ab946e');
     }
+    if (type==='squad') {
+      for(const [x,y,c] of [[0,5,white],[14,5,white],[7,1,gold]]) {
+        rect(x-1,y+2,10,11,'#181a19');
+        rect(x+2,y,4,2,c); rect(x+1,y+1,6,3,c); rect(x,y+3,8,2,c);
+        rect(x+2,y+6,4,2,c); rect(x+1,y+9,6,3,c); rect(x,y+10,8,2,c);
+      }
+    }
     if (type==='map') {
       for(let i=1;i<17;i++) {
         const y=i<6?5-i*.5:i<11?2+(i-6)*.5:4-(i-11)*.5;

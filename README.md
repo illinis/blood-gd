@@ -11,6 +11,17 @@ Open [index.html](index.html) in a modern browser. The compiled Blood simulation
 5. **Open Fieldworks** to place up to six trenches or sandbag walls and twelve mines on each half. Both armies can use cover. Each mine belongs to the army on its half of the field. Tap to lay multiple mines, then tap Fieldworks or press Escape to finish. Reopen the menu to undo or clear placements. Each map remembers its own fieldworks until reset or reload.
 6. **Start Battle** to let both armies fight automatically. The deployment controls disappear. The counters include everyone still alive, even wounded or panicked troops. The battle ends when one side reaches zero. Both sides reaching zero in the same tick is a draw.
 
+### Organize and place squads
+
+Open **Squads** under the clock and choose **Blue Army** or **Red Army**. Squads work on all four battlefields. By default, nearby infantry, cavalry, beasts and machines each group with others in their category. Generals, medics, mortar crews and isolated troops start independently.
+
+1. Select a squad from the list or choose **+ New squad**. On phones, the squad selector replaces the list. Filter the roster by troop type or choose **Independent**.
+2. Tap **+** to transfer a troop into the squad. You can mix any troop types, including support units. Each squad holds up to five. The first troop leads. Tap a different portrait to promote that member or **×** to detach one.
+3. Choose **Loose**, **Line**, **Wedge** or **Column**, then **Position squad**. Tap open ground on your half or drag a highlighted member to move the squad. The gold marker identifies the leader. Placement adjusts around other troops and occupied buildings.
+4. Use the arrows under the clock to cycle between squads, or tap a member of another friendly squad. The squad icon reopens the editor. Press **Done** or **Escape** to return to individual placement. You can also **Alt-drag** a squad member directly from deployment.
+
+Editing or positioning a squad keeps the current groups for that army across map changes and rematches. **Disband** releases its members. **Auto-group** rebuilds one army’s squads from their current positions. Choosing a new army formation clears manual positions but keeps edited membership. Resetting in setup restores both default armies.
+
 ## Watch a battle
 
 Scroll, pinch or use **+** and **−** to zoom. Drag open ground or hold **WASD** to pan. During deployment you can also drag with the right or middle mouse button to pan over a formation.
@@ -19,15 +30,15 @@ Scroll, pinch or use **+** and **−** to zoom. Drag open ground or hold **WASD*
 
 Choose **Inspect battlefield** after the fight to examine the ground. Bodies, blood trails, debris, wrecks and blast marks stay where they fell until a reset or rematch. Blood darkens as it dries. A rematch restores the original deployment and rearms placed mines.
 
+During the march, squadmates share a destination and close gaps. The leader slows down for stragglers and another member takes over if the leader falls or panics. Troops can spread out to fight, seek cover or treat the wounded. Following a troop marks the other squad members. A double marker identifies the acting leader.
+
 ### Street fighting in Ashwick
 
 Ashwick starts with 66 intact buildings and 20 ruined lots. Broad avenues and tram lines divide the blocks. Narrow alleys cut between the houses. Each house has four firing positions. Drop riflemen onto a roof to watch an intersection, or place guards in the rubble beside it. Troops that cannot enter a building form up in the nearby streets.
 
 Ranged troops move from house to house, pausing to check the next street. They hold a window while they have a clear shot. Intervening buildings block direct fire, so troops move up through side streets or take another position. Mortar crews can fire over the roofs.
 
-**Squads form automatically when the battle starts.** Place two to five foot soldiers close together to encourage them to advance as a group. Guards, torchbearers, riflemen, archers and mages share a destination, close gaps on the march and take over when their leader falls or panics. Isolated soldiers, support units, cavalry, beasts and machines keep their individual behavior. Follow a soldier to see small markers over squadmates. A double marker identifies the acting leader.
-
-Each squad carries one smoke grenade and one grenade for a defended building. At least two soldiers must still be fit to start a throw. These decisions are automatic and specific to Ashwick.
+Ashwick squads can use one smoke grenade and one grenade for a defended building. At least two guards, torchbearers, riflemen, archers or mages must still be fit to start a throw. These decisions are automatic and specific to Ashwick.
 
 - **Street crossings.** The leader looks for an exposed road on the way to an enemy. The front of the squad pauses for the smoke to build, then the others cross in succession. The cloud expands and thins over about four seconds. It blocks direct fire in both directions, except at close quarters. Mortars can still fire over the screen.
 - **Window assaults.** Watch for a grenade arcing into an occupied window. Defenders duck, then the blast hits whoever is still inside. The targeted window takes the most damage. The assault team moves in after the explosion, even if the thrower fell. A change of pennant shows the new occupants.
@@ -79,6 +90,7 @@ All four battlefields span 1,830 by 858 ground units.
 | --- | --- |
 | Space | Start, pause, resume or play a rematch with a new random seed |
 | Arrow keys | Nudge a selected unit or group |
+| Alt-drag | Position a squad by grabbing one of its members |
 | Escape | Stop following, cancel a selection or close a menu |
 | 1, 2, 4 | Change simulation speed |
 | R | Return to the last deployment. Press again in setup for the default rosters and formations |
@@ -112,6 +124,7 @@ Run `node benchmarks/battle.cjs` with the same browser setup to measure all four
 - [shelter.blood](src/shelter.blood) assigns windows, reserves nearby cover and resolves damage to buildings and trees. Deployment previews and battle ticks use the same occupancy rules.
 - [urban.blood](src/urban.blood) checks firing lanes and steers troops around intact walls. [ashwick.js](ashwick.js) lays out the city blocks and [streets.js](streets.js) paints the roads and alleys on the same grid.
 - [squads.blood](src/squads.blood) forms squads, coordinates their movement and resolves grenades inside buildings. [smoke.blood](src/smoke.blood) finds street crossings and checks sight lines against expanding smoke. [squad-fx.js](squad-fx.js) draws the throws, clouds and window blasts.
+- [squad-desk.js](squad-desk.js) tracks edits by troop type and serial number. Blood command 3 previews the final squads before the first tick. [squad-placement.js](squad-placement.js) fits the selected formation around troops and cover.
 - [terrain.js](terrain.js) shades the same grid that troops move across. [cover.js](cover.js) draws fortifications, [battlefield.js](battlefield.js) handles placement and time of day, and [aftermath.js](aftermath.js) keeps fallen troops and blood anchored to the shifting ground.
 - [front.js](front.js) draws snow, rutted roads, shell holes and vehicle tracks. [scenery.js](scenery.js) draws buildings, trees, rubble and defenders in windows. The desert, winter and city thumbnails are screenshots of the in-game maps.
 - [build.mjs](build.mjs) compiles the exported Blood function to WebAssembly and embeds the bytes in a classic script for offline loading.

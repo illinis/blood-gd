@@ -275,6 +275,7 @@ function clearSelection() {
     previewShelters();
     anchorFlags();
   }
+  if(Squads.placing) Squads.stop();
   select([]);
 }
 
@@ -344,6 +345,11 @@ function beginMove(e) {
   const p=point(e);
   if(building) { placeWork(p); return; }
   const hit=pick(p,e.shiftKey);
+  if(e.altKey && hit.length===1 && hit[0].file) Squads.position(hit[0].file);
+  if(Squads.placing && !hit.some(a=>selection.includes(a))) {
+    if(hit.length===1 && hit[0].file && hit[0].side===selection[0].side) Squads.position(hit[0].file);
+    else { Squads.place(p.x,p.y); return; }
+  }
   if(selection.length && !hit.some(a=>selection.includes(a))) {
     const post=shelterDrop(p);
     if(!post && (p.x>0)!==!!selection[0].side) { clearSelection(); return; }
@@ -363,13 +369,19 @@ function previewMove(e) {
   if(phase!=='setup') return;
   const p=drag || building?point(e):screenPoint(e);
   if(building) { previewWork(p); return; }
-  if(selection.length===1) {
+  if(selection.length===1 && !Squads.placing) {
     const post=shelterDrop(p);
     $('#hint span').textContent=post?(state[post]===3?'Enter building':state[post]===5?'Shelter in rubble':'Take tree cover'):'Pick a destination';
   }
   if(!drag) {
+    if(Squads.placing && e.pointerType!=='touch') {
+      const a=pick(p,false)[0];
+      Squads.hover(a?.file && a.side===selection[0].side?null:unproject(p.sx,p.sy));
+      return;
+    }
     if(!selection.length && e.pointerType!=='touch') {
       hovering=pick(p,e.shiftKey);
+      if(e.altKey && hovering.length===1 && hovering[0].file) hovering=hovering[0].file.list;
       canvas.style.cursor=hovering.length?'grab':'';
     }
     return;
@@ -378,6 +390,15 @@ function previewMove(e) {
   if(!drag.moved && Math.hypot(p.sx-drag.p.sx,p.sy-drag.p.sy)<2) return;
   drag.moved=true;
   canvas.style.cursor='grabbing';
+  if(Squads.placing) {
+    const spots=Squads.plan(p.x,p.y);
+    drag.initial.forEach(({actor,x,y},i)=>{
+      actor.shelter=0;
+      coord(actor,spots?.[i].x??x,spots?.[i].y??y);
+    });
+    anchorFlags();
+    return;
+  }
   const offset=drag.constrain(p.x-drag.p.x,p.y-drag.p.y);
   for(const {actor,x,y} of drag.initial) {
     actor.shelter=0;
@@ -392,7 +413,10 @@ function endMove(e) {
   const dx=selection[0].x-initial[0].x, dy=selection[0].y-initial[0].y;
   for(const {actor,x,y} of initial) coord(actor,x,y);
   drag=null;
-  if(moved) finishMove(dx,dy,shelterDrop(point(e)));
+  if(moved && Squads.placing) {
+    const p=point(e);
+    Squads.place(p.x,p.y);
+  } else if(moved) finishMove(dx,dy,shelterDrop(point(e)));
 }
 
 function drawSelection() {
@@ -448,9 +472,10 @@ function setupDeployment() {
   canvas.addEventListener('pointermove',previewMove);
   canvas.addEventListener('pointerup',endMove);
   canvas.addEventListener('pointercancel',clearSelection);
-  canvas.addEventListener('pointerleave',()=>{ hovering=[]; ghost=null; });
+  canvas.addEventListener('pointerleave',()=>{ hovering=[]; ghost=null; Squads.hover(null); });
   document.addEventListener('pointerdown',e=>{
     if(!editor.contains(e.target) && !owner?.contains(e.target)) closeEditor();
+    if(Squads.placing && e.target.closest('#squad-place,#camera')) return;
     if(e.target!==canvas && selection.length) clearSelection();
   },true);
   document.addEventListener('keydown',e=>{
@@ -458,6 +483,12 @@ function setupDeployment() {
     if(e.key==='Escape') { stopBuilding(); closeEditor(); clearSelection(); }
     if(selection.length && !drag && e.key.startsWith('Arrow')) {
       const [dx,dy]={ArrowUp:[0,-6],ArrowDown:[0,6],ArrowLeft:[-6,0],ArrowRight:[6,0]}[e.key];
+      if(Squads.placing) {
+        const center=key=>selection.reduce((sum,a)=>sum+a[key],0)/selection.length;
+        Squads.place(center('x')+(portrait?-dy:dx),center('y')+(portrait?dx:dy));
+        e.preventDefault();
+        return;
+      }
       const keep=selection;
       finishMove(portrait?-dy:dx,portrait?dx:dy);
       select(keep);

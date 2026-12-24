@@ -1,7 +1,8 @@
 namespace skirmish
 
 // Shared f32 buffer. Positions are in ground units, times in 30 Hz ticks.
-// 0..4: squads, smoke throws, window throws, detonations, active smoke.
+// 0..5: squads, smoke throws, window throws, detonations, active smoke,
+// deployment squad preview (0 automatic, 1 accepted, -1 invalid edit).
 // 24..29: seed, size, tick, blue/red alive, RNG.
 // 30..31: formation IDs. 32: index of the first red soldier.
 // 33..39: desert, storm switch, wind, darkness, visibility, terrain version, days.
@@ -411,8 +412,8 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     // Mortars can lob rounds toward a reported contact outside direct sight.
     let reach = if kind == 18 { unit.reach } else { std.f32.min(unit.reach, sight) }
     let crippled = (s[i + 13].to_u32() & 2u32) != 0
-    let group = if city { s[member(j)].to_u64() } else { 0u64 }
-    if group > 0 && squad_action(s, squad(group - 1), j, distance, vx, vy, mut motion) { return }
+    let group = s[member(j)].to_u64()
+    if city && group > 0 && line_troop(s, j) && squad_action(s, squad(group - 1), j, distance, vx, vy, mut motion) { return }
     // The first wind-up starts on arrival. Later cooldowns run on the march.
     let closing = distance > reach || blocked
     if s[i + 8] >= 0.0 || !closing { s[i + 6] -= 1.0 }
@@ -566,11 +567,9 @@ priv fn advance(mut s: [f32]) {
         }
     }
     ordnance_tick(mut s)
-    if s[55] == 1.0 {
-        if s[26] == 1.0 { form_squads(mut s) }
-        smoke_tick(mut s)
-        squad_orders(mut s, blocks, mut reports, columns, next)
-    }
+    if s[26] == 1.0 && s[5] == 0.0 { form_squads(mut s) }
+    if s[55] == 1.0 { smoke_tick(mut s) }
+    if s[0] > 0.0 { squad_orders(mut s, blocks, mut reports, columns, next) }
     // Plan from one common snapshot. Seeing the other side's movement first
     // would give the second team an advantage when checking attack range.
     let motion = [0.0f32; 2000]
@@ -624,7 +623,7 @@ pub fn battle(mut s: [f32], command: u32) -> i32 {
         climate(mut s)
         if s[33] == 1.0 { init_sand(mut s) }
         ordnance_reset(mut s)
-        for k in 0..5u64 { s[k] = 0.0 }
+        for k in 0..6u64 { s[k] = 0.0 }
         for k in 82538..108858u64 { s[k] = 0.0 }
         reset_structures(mut s)
         deploy(mut s, 0)
@@ -634,7 +633,13 @@ pub fn battle(mut s: [f32], command: u32) -> i32 {
         // Preview window assignments without advancing time.
         for j in 0..s[25].to_u64() { s[slot(j) + 14] = 0.0 }
         occupy(mut s)
-    } else if s[27] > 0.0 && s[28] > 0.0 {
+    } else if command == 3 {
+        if s[26] != 0.0 || !(s[25] >= 0.0 && s[25] <= 1000.0) { return -1 }
+        s[5] = -1.0
+        if !preview_squads(mut s) { return -1 }
+        s[5] = 1.0
+    } else if s[5] < 0.0 { return -1 }
+    else if s[27] > 0.0 && s[28] > 0.0 {
         advance(mut s)
     }
     if s[27] == 0.0 && s[28] == 0.0 { return 3 }

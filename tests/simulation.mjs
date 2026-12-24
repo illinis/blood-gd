@@ -45,6 +45,7 @@ function deploy(blue, red, seed = 1, formations = [0, 0], field = {}) {
     step: () => api.battle(ptr, capacity, 1),
     reset: () => api.battle(ptr, capacity, 0),
     preview: () => api.battle(ptr, capacity, 2),
+    organize: () => api.battle(ptr, capacity, 3),
   };
 }
 
@@ -487,14 +488,159 @@ test('Ashwick groups nearby infantry after deployment and replaces a fallen squa
   assert.ok(groups[0].includes(s[q+5]-1));
 });
 
-test('squad members close gaps while advancing and leave room for each other', () => {
-  const {state:s,step}=deploy(army(2),army(1),9,[0,0],{city:true});
-  s.set([-340,-50],header);
-  s.set([-340,50],header+stride);
-  for(let n=0;n<100;n++) assert.equal(step(),0);
-  const gap=Math.hypot(s[header]-s[header+stride],s[header+1]-s[header+stride+1]);
-  assert.ok(gap>=18 && gap<70,`Gap after advancing was ${gap}`);
-  assert.ok(s[header]>-340 && s[header+stride]>-340);
+test('squads close gaps on the march on open ground, in the desert, at the depot and in town', () => {
+  for(const field of [{},{desert:true},{structures:[tree(280,230),house(-220,-300)]},{city:true}]) {
+    const {state:s,step}=deploy(army(2),army(1),9,[0,0],field);
+    s.set([-340,-50],header);
+    s.set([-340,50],header+stride);
+    for(let n=0;n<100;n++) assert.equal(step(),0);
+    const gap=Math.hypot(s[header]-s[header+stride],s[header+1]-s[header+stride+1]);
+    assert.ok(gap>=18 && gap<70,`Gap after advancing was ${gap}`);
+    assert.ok(s[header]>-340 && s[header+stride]>-340);
+    assert.equal(s[0],1);
+    assert.equal(s[membersAt],s[membersAt+2]);
+  }
+});
+
+function assign(s,id,indices) {
+  indices.forEach((j,rank)=>s.set([id,rank],membersAt+2*j));
+}
+
+function checkSquad(s,indices) {
+  const id=s[membersAt+2*indices[0]];
+  assert.ok(id>=1 && id<=s[0]);
+  const q=squadsAt+(id-1)*squadStride;
+  assert.deepEqual([...s.slice(q,q+5)].filter(Boolean),indices.map(j=>j+1));
+  indices.forEach((j,rank)=>assert.deepEqual([...s.slice(membersAt+2*j,membersAt+2*j+2)],[id,rank]));
+  assert.equal(s[q+5],indices[0]+1);
+  assert.equal(s[q+6],indices.length);
+  return q;
+}
+
+test('automatic groups separate infantry, cavalry, beasts and machines on each side', () => {
+  const roster=platoon(0,3,2,5,7,13,8,11,17,18,19);
+  const {state:s,organize}=deploy(roster,roster);
+  for(let j=0;j<s[25];j++) {
+    const sign=j<s[32]?-1:1;
+    s.set([sign*(300+18*(j%4)),18*Math.floor(j/4)],header+j*stride);
+  }
+  assert.equal(organize(),0);
+  assert.equal(s[0],8);
+  for(const start of [0,s[32]]) {
+    const units=Array.from({length:s[32]},(_,j)=>start+j);
+    for(const kinds of [[0,3],[2,5],[7,13],[8,11]]) {
+      const pair=units.filter(j=>kinds.includes(s[header+j*stride+5]));
+      checkSquad(s,pair);
+    }
+    for(const j of units) if(s[header+j*stride+5]>=17) assert.equal(s[membersAt+2*j],0);
+  }
+});
+
+test('editing both armies previews mixed squads, independent units and leaders without advancing time', () => {
+  const {state:s,organize,preview,step,reset}=deploy(platoon(0,0,0,0,0,6,17,19),army(2));
+  const initial=s.slice();
+  const plan=order=>{
+    s.fill(0,membersAt,squadsAt);
+    assign(s,1000,order);
+    assign(s,-1,[3]);
+    assign(s,42,[4]);
+    assign(s,7,[9,8]);
+    assert.equal(organize(),0);
+    assert.equal(s[0],4);
+    checkSquad(s,order);
+    checkSquad(s,[0,2]);
+    checkSquad(s,[4]);
+    checkSquad(s,[9,8]);
+    assert.equal(s[membersAt+6],0);
+    assert.deepEqual(s.slice(24,membersAt),initial.slice(24,membersAt));
+  };
+  plan([6,7,1,5]);
+  plan([1,5,7,6]);
+  assert.equal(preview(),0);
+  assert.equal(step(),0);
+  assert.equal(s[0],4);
+  checkSquad(s,[1,5,7,6]);
+  checkSquad(s,[9,8]);
+  assert.equal(s[membersAt+6],0);
+  assert.equal(organize(),-1);
+  assert.equal(s[26],1);
+  assert.equal(reset(),0);
+  assert.deepEqual(s,initial);
+});
+
+test('a hand-picked squad regroups beyond automatic matching distance', () => {
+  const {state:s,organize,step}=deploy(army(2),army(1));
+  s.set([-435,-95],header);
+  s.set([-435,95],header+stride);
+  assign(s,99,[1,0]);
+  assert.equal(organize(),0);
+  const q=checkSquad(s,[1,0]);
+  for(let n=0;n<150;n++) assert.equal(step(),0);
+  assert.ok(Math.hypot(s[header]-s[header+stride],s[header+1]-s[header+stride+1])<140);
+  assert.equal(s[q+5],2);
+  s[header+stride+10]=100;
+  step();
+  step();
+  assert.equal(s[q+5],1);
+});
+
+test('a squad plan rejects duplicate or missing ranks, overfilling, invalid IDs and enemy members', () => {
+  const {state:s,organize}=deploy(army(6),army(1));
+  for(const entries of [
+    [[0,1,0],[1,1,0]], [[0,1,0],[1,1,2]], [[0,1,-1]], [[0,1,0.5]],
+    [[0,1001,0]], [[0,-2,0]], [[0,1.5,0]], [[0,1,0],[6,1,1]],
+    Array.from({length:6},(_,j)=>[j,1,j]),
+  ]) {
+    s.fill(0,membersAt,squadsAt);
+    for(const [j,id,rank] of entries) s.set([id,rank],membersAt+2*j);
+    assert.equal(organize(),-1,`Accepted invalid plan ${entries}`);
+    assert.equal(s[26],0);
+  }
+});
+
+test('both 500-unit armies can explicitly organize every slot including the last soldier', () => {
+  const {state:s,organize,step}=deploy(full,full);
+  for(let j=0;j<1000;j++) assign(s,j+1,[j]);
+  assert.equal(organize(),0);
+  assert.equal(s[0],1000);
+  checkSquad(s,[999]);
+  assert.ok(s.subarray(smokeAt).every(v=>v===0));
+  for(let j=0;j<1000;j+=5) assign(s,1000-j,[j+4,j+3,j+2,j+1,j]);
+  assert.equal(organize(),0);
+  assert.equal(s[0],200);
+  for(let j=0;j<1000;j+=5) checkSquad(s,[j+4,j+3,j+2,j+1,j]);
+  assert.equal(step(),0);
+  assert.equal(s[0],200);
+  checkSquad(s,[999,998,997,996,995]);
+  inspect(s);
+});
+
+test('choosing independent deployment for everyone prevents automatic regrouping at launch', () => {
+  const {state:s,organize,step}=deploy(army(3),army(3));
+  for(let j=0;j<s[25];j++) assign(s,-1,[j]);
+  assert.equal(organize(),0);
+  assert.equal(step(),0);
+  assert.equal(s[0],0);
+  assert.ok(s.subarray(membersAt,squadsAt).every(v=>v===0));
+});
+
+test('a player-selected tank can lead an urban squad but only its infantry throw grenades', () => {
+  for(const rifles of [0,1,2]) {
+    const {state:s,organize,step}=deploy(platoon(8,...Array(rifles).fill(3)),platoon(3),7,[0,0],
+      {city:true,structures:[house(50,0)]});
+    const members=Array.from({length:1+rifles},(_,j)=>j);
+    s.set([-22,0],header);
+    for(let j=1;j<=rifles;j++) s.set([-40,j===1?18:-18],header+j*stride);
+    s.set([50,0],header+s[32]*stride);
+    assign(s,5,members);
+    assert.equal(organize(),0);
+    const q=checkSquad(s,members);
+    assert.equal(step(),0);
+    assert.equal(s[q+5],1);
+    assert.equal(s[1],0);
+    assert.equal(s[2],Number(rifles===2));
+    if(rifles===2) assert.equal(s[header+(s[q+16]-1)*stride+5],3);
+  }
 });
 
 test('a squad screens a street crossing with one temporary smoke cloud', () => {
@@ -609,7 +755,7 @@ test('squads do not grenade rubble, vacant houses or buildings outside Ashwick',
     s.set([x,0],header+3*stride);
     for(let n=0;n<20;n++) assert.equal(step(),0);
     assert.equal(s[2],0);
-    if(!city) assert.deepEqual([...s.slice(0,4)],[0,0,0,0]);
+    if(!city) assert.deepEqual([...s.slice(0,5)],[1,0,0,0,0]);
   }
 });
 

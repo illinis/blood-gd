@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#201e1b">
   <title>BloodField — Battle Simulator</title>
   <link rel="stylesheet" href="game.css">
+  <link rel="stylesheet" href="squads.css">
   <script defer src="battle.js"></script>
   <script defer src="extra-units.js"></script>
   <script defer src="units.js"></script>
@@ -24,6 +25,8 @@
   <script defer src="squad-fx.js"></script>
   <script defer src="game.js"></script>
   <script defer src="camera.js"></script>
+  <script defer src="squad-placement.js"></script>
+  <script defer src="squad-desk.js"></script>
   <script defer src="deployment.js"></script>
 </head>
 <body>
@@ -57,8 +60,16 @@
         <button id="map" aria-label="Choose battlefield" aria-haspopup="dialog">
           <canvas data-art="map" width="18" height="18"></canvas><span>Dustfall Desert</span><i class="arrow"></i>
         </button>
+        <button id="squads" aria-haspopup="dialog" aria-controls="squad-board"><canvas width="22" height="18" data-art="squad"></canvas><span>Squads</span></button>
         <button id="works" aria-expanded="false" aria-controls="workshop"><canvas width="18" height="18" data-art="spade"></canvas><span>Fieldworks</span><i class="arrow"></i></button>
         <button id="wind" title="Toggle sandstorm" aria-label="Sandstorm" aria-pressed="true"><canvas data-art="wind" width="18" height="18"></canvas></button>
+      </div>
+      <div id="squad-place" class="steel" hidden>
+        <button id="squad-back" aria-label="Edit squads" title="Edit squads"><canvas width="22" height="18" data-art="squad"></canvas></button>
+        <button id="squad-prev" aria-label="Previous squad">‹</button>
+        <b id="placing-name"></b>
+        <button id="squad-next" aria-label="Next squad">›</button>
+        <button id="squad-done">Done</button>
       </div>
     </div>
     <nav aria-label="Game settings">
@@ -104,6 +115,49 @@
     <section class="army red steel" aria-label="Red Army"></section>
   </section>
   <section id="editor" class="steel" hidden aria-label="Edit army"></section>
+  <dialog class="steel" id="squad-board" aria-labelledby="squad-title">
+    <div class="sq-heading">
+      <h2 id="squad-title"><canvas width="22" height="18" data-art="squad"></canvas>Squads</h2>
+      <div class="sq-sides" role="group" aria-label="Choose army">
+        <button class="blue" data-army="0"><canvas width="18" height="21" data-art="badge"></canvas>Blue Army</button>
+        <button class="red" data-army="1"><canvas width="18" height="21" data-art="badge"></canvas>Red Army</button>
+      </div>
+      <button id="squad-close" aria-label="Close squads">×</button>
+    </div>
+    <div class="sq-body">
+      <section class="sq-index">
+        <div class="sq-toolbar">
+          <strong id="squad-total"></strong>
+          <select id="squad-switch" aria-label="Select squad"></select>
+          <button id="squad-new">+ New squad</button>
+        </div>
+        <div id="squad-list" aria-label="Army squads"></div>
+        <button id="squad-auto" title="Regroup this army by proximity and keep its positions">Auto-group</button>
+      </section>
+      <section class="sq-detail">
+        <div class="sq-titlebar">
+          <h3 id="squad-name"></h3>
+          <span id="squad-size"></span>
+          <button id="squad-disband">Disband</button>
+        </div>
+        <div id="squad-slots"></div>
+        <p id="squad-tip" role="status"></p>
+        <div class="sq-filters">
+          <strong>Army roster</strong>
+          <select id="squad-filter" aria-label="Filter troops"></select>
+        </div>
+        <div id="squad-roster" aria-label="Troops available to transfer"></div>
+        <div class="sq-actions">
+          <label for="squad-shape">Formation</label>
+          <select id="squad-shape" aria-label="Squad formation">
+            <option value="loose">Loose</option><option value="line">Line</option>
+            <option value="wedge">Wedge</option><option value="column">Column</option>
+          </select>
+          <button id="squad-position"><canvas width="18" height="18" data-art="move"></canvas>Position squad</button>
+        </div>
+      </section>
+    </div>
+  </dialog>
   <div id="outcome" class="steel" role="status" hidden>
     <canvas width="18" height="21"></canvas>
     <div><h2></h2><p></p><p id="losses"></p><button id="review">Inspect battlefield</button></div>
@@ -124,6 +178,8 @@
     <p><b>Build your armies.</b> Click the number beside an army’s name to scale it to 50, 100, 250 or 500 troops. Open a troop card to enter individual counts. Shift-click ± to change by ten.</p>
     <p><b>Camera.</b> Scroll, pinch or use + and − to zoom. Drag empty ground or use WASD to pan. Tap a soldier during battle to follow. Drag away or press Escape to release. Press 0 to frame both sides.</p>
     <p><b>Choose a formation.</b> Open Ranks on either side. Applying a formation replaces that army’s custom positions.</p>
+    <p><b>Squads.</b> On any battlefield, open Squads and choose an army. Select a squad or create one. Transfer up to five troops with +, detach with × and tap a portrait to choose the leader. Auto-group restores automatic grouping for that army.</p>
+    <p><b>Position squad.</b> Choose a formation, press Position squad and tap your half of the map. Use the arrows under the clock to switch squads. Press Done to place individuals again. Alt-drag also moves a squad.</p>
     <p><b>Deploy.</b> Drag a soldier, Shift-drag its group or drag a flag to move an army. You can also select a unit or use the move icon on its card, then tap a destination on your half. Escape cancels selection.</p>
     <p><b>Fight.</b> Combat continues until one side has no living troops. Reset restores your deployment. Reset in setup returns to default armies.</p>
     <p><b>Support.</b> Generals give advance, flank and rally orders. Pause to see each army’s orders. Field medics have two dressings each. Mortars fire arcing shells that can hurt both sides.</p>
@@ -131,7 +187,7 @@
     <p><b>Desert.</b> Wind shortens sight and spoils aim. Deep pits and collapsing dunes kill. Toggle the storm with the wind button. Test Ground has stable terrain.</p>
     <p><b>Garrisons.</b> Select a rifleman and look for gold corners. Drop them on a roof to fire from a window, or on a tree for cover. A pennant shows which army holds a building. Follow a defender by tapping their window during battle.</p>
     <p><b>Ashwick.</b> The streets and alleys lead from block to block. Houses interrupt direct fire. Mortars can lob shells over rooftops. Drop foot soldiers on ruins for cover or put shooters in windows.</p>
-    <p><b>Urban squads.</b> Nearby foot troops form groups of up to five when battle starts. Follow a soldier to mark squadmates. Two stripes identify the leader. Each group has one smoke grenade for street crossings and one grenade for an occupied window.</p>
+    <p><b>Following a squad.</b> Tap a soldier during battle to mark their squadmates. Two stripes identify the acting leader. On Ashwick, squads with two fit foot soldiers can throw smoke and window grenades.</p>
     <p><b>Assaults.</b> Smoke blocks direct fire for both armies except at close range. Squads cross in stages and throw grenades into defended houses. Watch for the flash before they rush in.</p>
     <p><b>Destruction.</b> Tank fire and mortar shells can fell trees and bring down buildings. Rubble gives partial protection. Mortars and mines can throw soldiers and fallen bodies.</p>
     <p><b>Frostline.</b> The snowfields have two prepared trench lines. Both armies can use them. Remove them with Fieldworks → Clear all.</p>

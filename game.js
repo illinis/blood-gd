@@ -39,7 +39,7 @@ const rate = 30;
 const maps = $('#maps'), fieldWeather = $('#weather');
 const isWinter=()=>$('#game').classList.contains('winter');
 const isCity=()=>$('#game').classList.contains('city');
-const dialogs = [maps,guide];
+const dialogs = [maps,guide,$('#squad-board')];
 const armyPanels = all('.army');
 const health = all('.side');
 const custom = [new Map(),new Map()];
@@ -112,6 +112,7 @@ function previewShelters() {
   simulate(2);
   if(state[55] && Ashwick.formUp()) simulate(2);
   for(const a of actors) readShelter(a);
+  Squads.preview();
 }
 
 function setPhase(next) {
@@ -253,7 +254,7 @@ function step() {
       actor.dx=(actor.side?-1:1)*(actor.status?-10:10);
       actor.dy=0;
     }
-    if(actor.squad) squadPose(actor,tick);
+    if(state[55] && actor.squad) squadPose(actor,tick);
   }
   Front.step(tick);
   if (hit && tick%2===0) {
@@ -521,7 +522,8 @@ function draw() {
     ctx.fillRect(x-6,h+1,Math.ceil(12*state[a.i+2]/state[a.i+3]),1);
   }
   // Keep the selected troop visible even when another sprite covers its feet.
-  if(phase==='setup' && selection.length===1) {
+  if(phase==='setup' && Squads.placing) Squads.drawPlacement();
+  else if(phase==='setup' && selection.length===1) {
     const a=selection[0], top=a.sy-([0,1,3,4,7].includes(a.kind)?32:40);
     for(let row=4;row>=0;row--) {
       ctx.fillStyle='#2b1c12';
@@ -597,6 +599,7 @@ function setupControls() {
   });
   all('[data-art]').forEach(el=>Art.icon(el,el.dataset.art,+!!el.closest('.red')));
   setupDeployment();
+  Squads.setup();
   prepareWorks();
   Camera.setup();
   start.onclick=toggleBattle;
@@ -632,6 +635,7 @@ function setupControls() {
       shapes.fill(0);
       resetWorks();
       custom.forEach(m=>m.clear());
+      Squads.reset();
     }
     deploy();
     tone(310);

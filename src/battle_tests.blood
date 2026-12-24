@@ -109,3 +109,45 @@ test "the last crawling soldier must die before defeat" {
     assert battle(mut s, 1) == 2i32
     assert s[blue + 2] == 0.0 && s[27] == 0.0
 }
+
+test "a mixed deployment keeps its chosen leader and leaves a detached guard independent" {
+    let s = [0.0f32; 108858]
+    s[60] = 2.0
+    s[68] = 1.0
+    s[80] = 1.0
+    assert battle(mut s, 0) == 0i32
+    s[member(0)] = 1000.0
+    s[member(0) + 1] = 1.0
+    s[member(1)] = -1.0
+    s[member(2)] = 1000.0
+    assert battle(mut s, 3) == 0i32
+    let q = squad(0)
+    assert s[26] == 0.0 && s[0] == 1.0
+    assert s[q] == 3.0 && s[q + 1] == 1.0
+    assert s[q + 5] == 3.0 && s[q + 6] == 2.0
+    assert battle(mut s, 1) == 0i32
+    assert s[member(0)] == 1.0 && s[member(1)] == 0.0 && s[member(2)] == 1.0
+    assert s[q + 5] == 3.0
+    assert battle(mut s, 3) == -1i32
+    assert s[26] == 1.0
+}
+
+test "a cavalry leader slows to let a trailing tank catch up" {
+    let s = [0.0f32; 108858]
+    s[62] = 1.0
+    s[68] = 1.0
+    s[80] = 1.0
+    assert battle(mut s, 0) == 0i32
+    let leader = slot(0)
+    let tank = slot(1)
+    s[leader] = -300.0
+    s[tank] = -400.0
+    s[leader + 1] = 0.0
+    s[tank + 1] = 0.0
+    s[member(0)] = 1.0
+    s[member(1)] = 1.0
+    s[member(1) + 1] = 1.0
+    assert battle(mut s, 3) == 0i32
+    assert battle(mut s, 1) == 0i32
+    assert s[leader] > -300.0 && s[leader] - s[tank] < 100.0
+}

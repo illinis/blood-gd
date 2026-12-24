@@ -162,7 +162,7 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   await click('#reset');
   await chooseMap('desert');
   assert.equal(await page.evaluate(()=>state[55]),0);
-  assert.ok(await page.evaluate(()=>!state[0] && !state[4] && actors.every(a=>!a.squad)));
+  assert.ok(await page.evaluate(()=>state[0]>0 && !state[4] && actors.some(a=>a.file)));
   assert.equal(await trenches(),0);
   assert.deepEqual(await page.evaluate(()=>[state[minesAt+2],state[minesAt+6]]),[1,2]);
   await click('#works');
@@ -303,5 +303,105 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   assert.ok(marks[0][0]>1000 && marks[0][1]>1000);
   assert.deepEqual(marks[1],marks[0]);
   assert.deepEqual(marks[2],[0,0]);
+  assert.deepEqual(errors,[]);
+});
+
+test('organize, place and retain distinct squads on desktop and touch', async t => {
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1366,height:768},hasTouch:true});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(5000);
+  await page.goto(pathToFileURL(path.join(__dirname,'..','index.html')).href);
+  await page.evaluate(()=>document.fonts.ready);
+  const click=selector=>page.click(selector);
+  const tap=selector=>page.tap(selector);
+  const point=(x,y)=>page.evaluate(([x,y])=>{
+    const [u,v]=screenAt(x,y);
+    return [u*innerWidth/canvas.width,v*innerHeight/canvas.height];
+  },[x,y]);
+  const placed=side=>page.evaluate(side=>[...custom[side]].map(([key,{x,y}])=>[key,x,y]),side);
+  const groups=()=>page.evaluate(()=>Array.from({length:state[0]},(_,n)=>{
+    const q=squadsAt+n*squadStride;
+    return Array.from(state.slice(q,q+5)).filter(Boolean).map(id=>{
+      const a=actors[id-1];
+      return a.side+'/'+a.key;
+    });
+  }));
+  const transfer=type=>click('#squad-roster button[aria-label^="Add '+type+' #1 from"]');
+  const chooseMap=async map=>{await click('#map');await click('[data-map="'+map+'"]');};
+  await chooseMap('meadow');
+  await click('#squads');
+  assert.ok(await page.locator('#squad-list button').count()>1);
+  await click('#squad-new');
+  for(const type of ['Guard','Rifleman','Medic','Bowman','Tank']) await transfer(type);
+  assert.equal(await page.locator('#squad-roster button:enabled').count(),0);
+  await click('[aria-label="Detach Bowman #1"]');
+  await click('[aria-label="Make Rifleman #1 leader"]');
+  await page.selectOption('#squad-shape','column');
+  const expected=['0/3-0','0/0-0','0/19-0','0/8-0'];
+  assert.deepEqual((await groups()).find(g=>g[0]===expected[0]),expected);
+  await click('#squad-position');
+  assert.equal(await page.evaluate(()=>selection.length),4);
+  // A misplaced click cannot move the squad to the other side.
+  await page.mouse.click(...await point(110,0));
+  assert.deepEqual(await placed(0),[]);
+  await page.mouse.click(...await point(-120,90));
+  const blue=await placed(0);
+  assert.equal(blue.length,4);
+  assert.ok(blue.every(([,x,y])=>x<0 && Math.abs(y-90)<3));
+  assert.ok(blue.slice(1).every(([,x],i)=>x<blue[i][1]-20));
+  assert.deepEqual(await placed(1),[]);
+  await click('#squad-next');
+  await click('#squad-prev');
+  assert.deepEqual(await page.evaluate(()=>selection.map(a=>a.side+'/'+a.key)),expected);
+  await click('#squad-done');
+
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(()=>portrait);
+  await tap('#squads');
+  await tap('[data-army="1"]');
+  await tap('#squad-new');
+  await page.selectOption('#squad-filter','3');
+  await tap('#squad-roster button');
+  await tap('#squad-roster button');
+  await tap('#squad-position');
+  await page.touchscreen.tap(...await point(100,75));
+  assert.equal((await placed(1)).length,2);
+  assert.deepEqual(await placed(0),blue);
+  await tap('#squad-done');
+  await page.setViewportSize({width:1366,height:768});
+  await page.waitForFunction(()=>!portrait);
+
+  // Roster insertions change WASM indices. Manual membership, rank and
+  // placements still belong to the same people after a rematch.
+  await click('[aria-label="Edit Blue Cavalry"]');
+  await click('[aria-label="Add Blue Lancers"]');
+  await click('#editor .close');
+  for(const map of ['winter','city','desert','meadow']) {
+    await chooseMap(map);
+    assert.deepEqual((await groups()).find(g=>g[0]===expected[0]),expected);
+    assert.deepEqual(await placed(0),blue);
+  }
+  await click('#start');
+  await page.waitForFunction(()=>state[26]>6);
+  await page.keyboard.press('Space');
+  assert.ok(await page.evaluate(()=>actors.filter(a=>a.side===0 && custom[0].has(a.key)).every(a=>
+    a.squad && a.squad===actors.find(b=>!b.side && b.key==='3-0').squad)));
+  assert.equal(await page.locator('#squad-place:visible,#squads:visible').count(),0);
+  await click('#reset');
+  assert.deepEqual(await placed(0),blue);
+  assert.deepEqual((await groups()).find(g=>g[0]===expected[0]),expected);
+  await click('#squads');
+  await click('[data-army="0"]');
+  await click('#squad-disband');
+  assert.ok((await groups()).every(g=>g.every(k=>!expected.includes(k))));
+  await click('#squad-auto');
+  assert.ok((await groups()).some(g=>g.includes('0/3-0')));
+  await click('#squad-close');
+  await click('#reset');
+  assert.deepEqual(await placed(0),[]);
+  assert.deepEqual(await placed(1),[]);
   assert.deepEqual(errors,[]);
 });
