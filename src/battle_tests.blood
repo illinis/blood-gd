@@ -85,7 +85,7 @@ test "torchlight restores night sight until the carrier crawls" {
     s[rail + 1] = 0.0
     s[enemy] = 90.0
     s[enemy + 1] = 0.0
-    s[26] = 779.0
+    s[26] = 1619.0
     assert battle(mut s, 1) == 0i32
     assert s[rail + 23] > 0.8 && s[rail + 7] == 2.0
     s[carrier + 2] = 1.0

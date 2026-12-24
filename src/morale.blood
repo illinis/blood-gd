@@ -24,12 +24,15 @@ priv fn exposure(mut s: [f32], i: u64) {
     let id = s[post((i - 100) / 24)]
     let cover = if id > 0.0 { cover_type(s, structure(id.to_u64() - 1)) } else { shelter(s, x, y) }
     s[i + 14] = cover
-    let rising = std.f32.max(0.0f32, h - s[i + 19])
     s[i + 19] = h
     s[i + 18] = 0.0
     if s[35] > 0.0 {
         let hollow = std.f32.max(0.0f32, -h - 5.0f32) * 0.11f32
-        let slide = if s[26] > 3.0 && h > 15.0 { rising * 0.045f32 } else { 0.0f32 }
+        // Compare the same ground point across transport steps. Walking
+        // uphill on a stable face is not the same as being buried by it.
+        let slide = if s[26].to_u64() % 3 == 0 && h > 15.0 {
+            std.f32.max(0.0f32, h - bed_height(s, 44057, x, y) - 0.1f32) * 0.45f32
+        } else { 0.0f32 }
         let protection = if cover == 1.0 { 0.2f32 } else if cover == 2.0 { 0.55f32 }
             else if cover == 3.0 { 0.1f32 } else if cover == 5.0 { 0.65f32 } else { 1.0f32 }
         s[i + 18] = (hollow + slide) * s[35] * protection

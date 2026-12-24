@@ -1,0 +1,102 @@
+namespace skirmish
+
+// routes[100..136] holds three firing positions along each trench or
+// sandbag wall. Reserve existing occupants before anyone plans a move.
+// A negative route in post(j)+2 remembers a chosen spot between ticks.
+priv fn fieldwork_posts(s: [f32], mut routes: [u32]) {
+    for n in 0..12u64 {
+        if s[24100 + 3 * n] != 0.0 { routes[136] = routes[136] | (1u32 << n.to_u32()) }
+    }
+    if routes[136] == 0 { return }
+    for j in 0..s[25].to_u64() {
+        let i = slot(j)
+        if s[i + 2] <= 0.0 || s[i + 14] < 1.0 || s[i + 14] > 2.0 { continue }
+        for n in 0..12u64 {
+            let p = 24100u64 + 3 * n
+            if s[p] == 0.0 { continue }
+            let dy = s[i + 1] - s[p + 2]
+            if std.f32.abs(dy) > 34.0 || std.f32.abs(s[i] - s[p + 1] - dy * 0.36f32) > 16.0 { continue }
+            let spot = 100u64 + 3 * n + if dy < -11.0 { 0u64 } else if dy > 11.0 { 2u64 } else { 1u64 }
+            routes[spot] = (j + 1).to_u32()
+        }
+    }
+}
+
+// Ranged foot troops can step aside to cover during a firefight or use
+// a forward trench on the march. Leave the route open to charges, medics
+// treating a patient, squad rushes and troops already sheltering indoors.
+priv fn fieldwork_move(mut s: [f32], j: u64, target: u64, reach: f32, closing: bool,
+    blocked: bool, mut routes: [u32], mut motion: [f32], blocks: [u32]) -> bool {
+    if routes[136] == 0 || reach <= 40.0 || s[post(j)] > 0.0 { return false }
+    let i = slot(j)
+    let kind = s[i + 5].to_u64()
+    if !infantry(kind) { return false }
+    let x = s[i]
+    let y = s[i + 1]
+    let fx = s[target] - x
+    let fy = s[target + 1] - y
+    let range = std.f32.sqrt(fx * fx + fy * fy)
+    let route = post(j) + 2
+    let previous = s[route]
+    if previous < 0.0 { s[route] = 0.0 }
+    let sheltered = s[i + 14] > 0.0
+    let hold = sheltered && !blocked && (!closing || s[26] < 240.0)
+    if range < 45.0 || (sheltered && previous >= 0.0 && hold) { return hold }
+
+    let choice = 0u64
+    let best = 18000.0f32
+    let vx = 0.0f32
+    let vy = 0.0f32
+    for n in 0..12u64 {
+        if (routes[136] & (1u32 << n.to_u32())) == 0 { continue }
+        let p = 24100u64 + 3 * n
+        if std.f32.abs(s[p + 1] - x) > 112.0 || std.f32.abs(s[p + 2] - y) > 120.0 { continue }
+        // Stay on the sheltered lip. The .36 skew follows the same
+        // ground line used to draw and protect this section.
+        let lip = if fx > 0.0 { -5.0f32 } else { 5.0f32 }
+        for k in 0..3u64 {
+            let spot = 100u64 + 3 * n + k
+            if routes[spot] != 0 && routes[spot] != (j + 1).to_u32() { continue }
+            let same = previous == -spot.to_f32()
+            if hold && !same { continue }
+            let along = (k.to_f32() - 1.0f32) * 22.0f32
+            let tx = s[p + 1] + along * 0.36f32 + lip
+            let ty = s[p + 2] + along
+            let dx = tx - x
+            let dy = ty - y
+            let d2 = dx * dx + dy * dy
+            if d2 > 9216.0 { continue }
+            let remaining = (fx - dx) * (fx - dx) + (fy - dy) * (fy - dy)
+            // No backtracking to distant trenches between volleys. A
+            // soldier with a clear shot must still be able to fire there.
+            if closing && !hold {
+                if remaining > (range - 8.0f32) * (range - 8.0f32) { continue }
+            } else if !closing && remaining > reach * reach { continue }
+            if remaining < 1600.0 { continue }
+            let lateral = (dx * fy - dy * fx) / range
+            let score = (d2 + lateral * lateral * 0.55f32) * if s[p] == 1.0 { 0.75f32 } else { 1.0f32 }
+            if same { score *= 0.55 }
+            if score >= best { continue }
+            if s[54] > 0.0 && (screened_line(s, blocks, x, y, tx, ty) ||
+                (kind != 18 && remaining <= reach * reach &&
+                    screened_line(s, blocks, tx, ty, s[target], s[target + 1]))) { continue }
+            if s[33] == 1.0 {
+                let h = ground(s, tx, ty)
+                if h < -5.0 || (kind != 18 && remaining <= reach * reach &&
+                    buried_lane(s, tx, ty, h + 10.0f32, s[target], s[target + 1], viewpoint(s, target))) { continue }
+            }
+            best = score
+            choice = spot
+            vx = dx
+            vy = dy
+        }
+    }
+    if choice == 0 { return hold }
+    s[route] = -choice.to_f32()
+    routes[choice] = (j + 1).to_u32()
+    let pace = stats(kind).pace * if (s[i + 13].to_u32() & 2u32) != 0 { 0.42f32 } else { 1.0f32 }
+    let d = std.f32.max(pace, std.f32.sqrt(vx * vx + vy * vy))
+    motion[2 * j] = vx * pace / d
+    motion[2 * j + 1] = vy * pace / d
+    true
+}

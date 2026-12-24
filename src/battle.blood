@@ -3,6 +3,8 @@ namespace skirmish
 // Shared f32 buffer. Positions are in ground units, times in 30 Hz ticks.
 // 0..5: squads, smoke throws, window throws, detonations, active smoke,
 // deployment squad preview (0 automatic, 1 accepted, -1 invalid edit).
+// 6..21: wind scour state. 22: start hour relative to 06:00.
+// 23: seconds per full day at 1x (0 defaults to 72).
 // 24..29: seed, size, tick, blue/red alive, RNG.
 // 30..31: formation IDs. 32: index of the first red soldier.
 // 33..39: desert, storm switch, wind, darkness, visibility, terrain version, days.
@@ -403,14 +405,30 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     let distance = std.f32.sqrt(nearest)
     let sight = s[37] * (1.0f32 + s[i + 23] * s[36] * 0.35f32 / (1.0f32 - 0.35f32 * s[36]))
     let city = s[55] == 1.0
-    let direct = city && distance <= sight && distance > 40.0 && kind != 18
-    let smoke = direct && obscured(s, i, target)
-    let blocked = smoke || (direct && screened(s, blocks, i, target))
-    let visible = distance <= sight && !blocked
-    // Beyond visual contact, close on the reported sector without a firing lock.
-    s[i + 7] = if visible { foe.to_f32() } else { -1.0f32 }
     // Mortars can lob rounds toward a reported contact outside direct sight.
     let reach = if kind == 18 { unit.reach } else { std.f32.min(unit.reach, sight) }
+    let check_lane = distance <= sight && distance > 40.0
+    let smoke = city && check_lane && obscured(s, i, target)
+    let screened_target = smoke || (check_lane && terrain_blocks(s, blocks, i, target))
+    // Mortar crews use direct-fire sidearms inside their minimum range.
+    // An indirect shot over a crest still incurs the unseen-target scatter.
+    let indirect = kind == 18 && distance >= 50.0
+    if screened_target && kind != 18 && reach > 40.0 && distance <= reach {
+        let exposed = clear_target(s, i, target, reach, heads, links, blocks)
+        if exposed != target {
+            target = exposed
+            foe = (target - 100) / 24
+            let dx = x - s[target]
+            let dy = y - s[target + 1]
+            distance = std.f32.sqrt(dx * dx + dy * dy)
+            screened_target = false
+            smoke = false
+        }
+    }
+    let blocked = screened_target && !indirect
+    let visible = distance <= sight && !screened_target
+    // Beyond visual contact, close on the reported sector without a firing lock.
+    s[i + 7] = if visible { foe.to_f32() } else { -1.0f32 }
     let crippled = (s[i + 13].to_u32() & 2u32) != 0
     let group = s[member(j)].to_u64()
     if city && group > 0 && line_troop(s, j) && squad_action(s, squad(group - 1), j, distance, vx, vy, mut motion) { return }
@@ -419,7 +437,7 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     if s[i + 8] >= 0.0 || !closing { s[i + 6] -= 1.0 }
     // Hold a firing position while the first wave approaches, but break
     // cover eventually so distant entrenched armies cannot deadlock.
-    let holding = s[i + 14] > 0.0 && unit.reach > 40.0 && s[26] < 240.0
+    let holding = !blocked && s[i + 14] > 0.0 && unit.reach > 40.0 && s[26] < 240.0
     if city {
         // Pause to check the next street, then bound forward. Defenders
         // wait for a nearby smoke screen to lift instead of abandoning
@@ -429,9 +447,7 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     }
     if closing {
         if !holding {
-            let height = s[i + 19]
-            let footing = if height < -4.5 || height > 45.0 { 0.72f32 } else { 1.0f32 }
-            let pace = unit.pace * footing * if crippled { 0.42f32 } else { 1.0f32 }
+            let pace = unit.pace * if crippled { 0.42f32 } else { 1.0f32 }
             // A bearer keeps pace beside its file rather than rushing past
             // the rifles. A rally slows the vanguard while stragglers close.
             if escort && distance > 65.0 { pace *= 0.84 }
@@ -467,7 +483,7 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
             vy += (dy + turn * dx) * pace
         }
     } else if s[i + 6] <= 0.0 {
-        if kind == 18 && distance >= 50.0 {
+        if indirect {
             mortar_fire(mut s, j, foe)
         } else if kind == 1 || kind == 4 || kind == 9 {
             s[i + 11] = (foe + 1).to_f32()
@@ -511,9 +527,10 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
         }
         return
     }
+    if fieldwork_move(mut s, j, target, reach, closing, blocked, mut routes, mut motion, blocks) { return }
     let steering = group > 0 && closing && distance > 95.0 && s[squad(group - 1) + 6] >= 2.0
     if steering && march_together(s, squad(group - 1), j, vx, vy, mut motion) { return }
-    if approach_cover(mut s, j, target, reach, closing, mut routes) {
+    if approach_cover(mut s, j, target, reach, closing, mut routes, blocks) {
         let p = structure(s[post(j) + 2].to_u64() - 1)
         let dx = s[p + 1] - x
         let dy = s[p + 2] - y
@@ -543,9 +560,9 @@ priv fn advance(mut s: [f32]) {
     // Separate columns for the two armies, containing only living targets.
     let columns = [0u32; 52]
     let next = [0u32; 1000]
-    let routes = [0u32; 100]
+    let routes = [0u32; 137]
     let blocks = [0u32; 464]
-    if s[55] == 1.0 { city_blocks(s, mut blocks) }
+    if s[54] > 0.0 { city_blocks(s, mut blocks) }
     occupy(mut s)
     for j in 0..n {
         let i = slot(j)
@@ -566,6 +583,7 @@ priv fn advance(mut s: [f32]) {
             columns[col] = (j + 1).to_u32()
         }
     }
+    fieldwork_posts(s, mut routes)
     ordnance_tick(mut s)
     if s[26] == 1.0 && s[5] == 0.0 { form_squads(mut s) }
     if s[55] == 1.0 { smoke_tick(mut s) }
@@ -575,7 +593,8 @@ priv fn advance(mut s: [f32]) {
     let motion = [0.0f32; 2000]
     for j in 0..n {
         act(mut s, j, mut motion, heads, links, mut reports, columns, next, mut routes, blocks)
-        if s[55] == 1.0 { street_step(s, blocks, j, mut motion) }
+        if s[33] == 1.0 { dune_step(s, j, mut motion) }
+        if s[54] > 0.0 { street_step(s, blocks, j, mut motion) }
     }
     // Resolve movement and damage together so fatal attacks can yield a draw.
     for j in 0..n {
@@ -619,18 +638,19 @@ pub fn battle(mut s: [f32], command: u32) -> i32 {
         s[28] = totals[1]
         s[29] = s[24]
         s[32] = totals[0]
+        for j in 0..22u64 { s[j] = 0.0 }
         for j in 35..50u64 { s[j] = 0.0 }
         climate(mut s)
         if s[33] == 1.0 { init_sand(mut s) }
         ordnance_reset(mut s)
-        for k in 0..6u64 { s[k] = 0.0 }
         for k in 82538..108858u64 { s[k] = 0.0 }
         reset_structures(mut s)
         deploy(mut s, 0)
         deploy(mut s, 1)
         orders(mut s)
     } else if command == 2 && s[26] == 0.0 {
-        // Preview window assignments without advancing time.
+        // Preview the starting light and window assignments without advancing time.
+        climate(mut s)
         for j in 0..s[25].to_u64() { s[slot(j) + 14] = 0.0 }
         occupy(mut s)
     } else if command == 3 {

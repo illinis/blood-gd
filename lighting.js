@@ -125,18 +125,25 @@ const Lighting = (() => {
     return sprite.shadow=copyStamp(sprite,pixels);
   }
 
+  // Ground displacement of a shadow per unit of object height. Buildings,
+  // foliage and infantry share the same sun from dawn until dusk.
+  function sun(state) {
+    const angle=state[39]*Math.PI*2;
+    const low=1-Math.max(0,Math.sin(angle));
+    return {x:-Math.cos(angle)*(.55+low*.66),y:.35+low*.29,
+      opacity:(1-state[36])*(1-.32*state[35])};
+  }
+
   function ground(ctx) {
     const {width:w,height:h}=ctx.canvas;
-    // Project a cached silhouette along the same diagonal as the trees.
     if(night<1) {
-      const sky=Math.min(1,(state[39]%1)*2);
-      const low=1-Math.sin(sky*Math.PI),reach=.55+low*.66;
+      const cast=sun(state);
       ctx.save();
-      ctx.globalAlpha=(isWinter() ? .33 : .37)*(1-night)*(1-.32*state[35]);
+      ctx.globalAlpha=(isWinter() ? .33 : .37)*cast.opacity;
       for(const a of receivers) {
         if(a.sx< -64 || a.sy< -64 || a.sx>w+64 || a.sy>h+64) continue;
         const scale=a.status===2 ? .32 : 1;
-        ctx.setTransform(a.dir*.92,-.12*a.dir,-reach*scale,-(.35+low*.29)*scale,a.sx,a.sy);
+        ctx.setTransform(a.dir*.92,-.12*a.dir,-cast.x*scale,-cast.y*scale,a.sx,a.sy);
         Troops.draw(ctx,shadowOf(a));
       }
       ctx.restore();
@@ -218,5 +225,5 @@ const Lighting = (() => {
     }
     ctx.restore();
   }
-  return {prepare,ground,lit,glow};
+  return {prepare,ground,lit,glow,sun};
 })();

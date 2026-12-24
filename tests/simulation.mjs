@@ -29,6 +29,8 @@ function deploy(blue, red, seed = 1, formations = [0, 0], field = {}) {
   const ptr = api.blood_alloc(capacity * Float32Array.BYTES_PER_ELEMENT, 16) >>> 0;
   const state = new Float32Array(api.memory.buffer, ptr, capacity);
   state.set([...blue, ...red], countsAt);
+  state[22] = (field.hour ?? 6) - 6;
+  state[23] = field.seconds ?? 0;
   state[24] = seed;
   state.set(formations, 30);
   state[33] = Number(desert);
@@ -73,7 +75,9 @@ function inspect(state) {
 
 function fight(blue, red, seed, formations, field) {
   const { state, step } = deploy(blue, red, seed, formations, field);
-  for (let tick = 1; tick <= 180 * hz; tick++) {
+  // Scattered survivors can now spend several days behind separate ridges.
+  const limit = field?.desert ? 360 : 180;
+  for (let tick = 1; tick <= limit * hz; tick++) {
     const result = step();
     if (!result && tick % hz !== 0) continue;
     assert.equal(state[26], tick);
@@ -172,8 +176,12 @@ test('500 vs 500 use every slot and fight to complete defeat in each formation',
     const storm = f === 0;
     const {state} = fight(full, full, 65535, [f, f], {desert: storm, storm});
     assert.equal(state[25], 1000);
-    assert.ok(state[39] >= 2, 'Expected multiple day/night cycles');
-    if (storm) assert.ok(state[40] > 0 && state[41] > 0);
+    assert.equal(state[39],Math.fround(state[26]/(72*hz)));
+    assert.ok(state[39]>=1, 'Expected a full day and night');
+    if (storm) {
+      assert.ok(state[39]>=2, 'Expected a multi-day desert battle');
+      assert.ok(state[40] > 0 && state[41] > 0);
+    }
   }
 });
 
@@ -222,8 +230,10 @@ test('overwhelming numbers can win on either side', () => {
 
 // Give the blue rifleman a single shot with fixed positions and RNG so
 // differences come from the weather, injury or cover being compared.
-function shot({storm = false, distance = 80, cover = 0, wound = 0, tick = 1, roll = 0} = {}) {
-  const {state: s, step} = deploy(army(0, 0, 0, 1), army(1), 42, [0, 0], {desert: true, storm});
+function shot({storm = false, distance = 80, cover = 0, wound = 0, tick = 1, roll = 0, hour = 12} = {}) {
+  const {state: s, step} = deploy(army(0, 0, 0, 1), army(1), 42, [0, 0], {desert: true, storm, hour});
+  // Isolate weather and cover from the dune at the center of Dustfall.
+  s.fill(0, sand, sand + 161 * 121);
   s.set([-distance / 2, 0], blueSlot);
   s.set([distance / 2, 0], redSlot);
   s.set([cover, distance / 2, 0], works);
@@ -250,15 +260,41 @@ test('storm limits target acquisition and causes misses at close range', () => {
   assert.ok(clear[redSlot + 2] < clear[redSlot + 3]);
 });
 
-test('the 36-second cycle includes longer days and nights and sight recovers at dawn', () => {
-  const night = shot({tick: 810, roll: 10});
-  const day = shot({tick: 1080, roll: 10});
-  assert.equal(shot({tick: 480})[36],0);
-  assert.equal(shot({tick: 960})[36],1);
+test('the default 72-second cycle fades through twilight and changes sight and accuracy', () => {
+  const at = tick => shot({hour: 6, tick, roll: 10});
+  const night = at(1620), day = at(540);
+  assert.equal(at(900)[36],0);
+  assert.ok(at(1000)[36] > 0 && at(1000)[36] < .5);
+  assert.equal(at(1080)[36],.5);
+  assert.equal(at(2025)[36],1);
+  assert.equal(at(2160)[36],.5);
+  assert.equal(at(2160)[39],1);
+  assert.equal(at(2295)[36],0);
   assert.ok(night[36] > day[36] && night[37] < day[37]);
   assert.equal(night[45], 1);
   assert.equal(day[45], 0);
-  assert.equal(day[39], 1);
+  assert.equal(day[39], .25);
+});
+
+test('the chosen starting light and day length persist through a rematch on every map', () => {
+  for (const field of [{}, {structures:[house(0,0)]}, {city:true}, {desert:true,storm:true}]) {
+    for (const seconds of [36,72,144,300]) {
+      const {state:s,step,reset,preview} = deploy(army(1), army(1), 2, [0,0], {...field,hour:0,seconds});
+      assert.equal(s[36],1);
+      assert.equal(s[39],-.25);
+      s[26]=seconds*hz/2-1;
+      step();
+      assert.equal(s[39],.25);
+      assert.equal(s[36],0);
+      reset();
+      assert.equal(s[39],-.25);
+      s[22]=12;
+      preview();
+      assert.equal(s[26],0);
+      assert.equal(s[39],.5);
+      assert.equal(s[36],.5);
+    }
+  }
 });
 
 test('a nearby burning torch restores night sight and aim until its carrier falls', () => {
@@ -275,7 +311,7 @@ test('a nearby burning torch restores night sight and aim until its carrier fall
       s[torch + 16] = 2;
     }
     s[rail + 6] = 0;
-    s[26] = 809;
+    s[26] = 1619;
     s[29] = 10;  // The same roll misses in darkness and hits in torchlight.
     assert.equal(step(), 0);
     return {light:s[rail + 23], target:s[rail + 7], missed:s[45], damage:s[tank + 3] - s[tank + 2]};
@@ -288,6 +324,65 @@ test('a nearby burning torch restores night sight and aim until its carrier fall
   assert.equal(fire(180, 24, true).target, -1);
   assert.equal(fire(120, 100).missed, 1);
   assert.equal(fire(120, 24).missed, 0);
+});
+
+test('dune crests screen rifles but permit indirect mortar fire and elevated shots', () => {
+  function opening(kind, ridge, height = 0) {
+    const {state:s, step} = deploy(platoon(kind), platoon(0), 23, [0,0], {desert:true,hour:12});
+    s.fill(0,sand,sand+161*121);
+    s.set([-60,0],blueSlot);
+    s.set([60,0],redSlot);
+    s[sand+60*161+80] = ridge;
+    s[sand+60*161+76] = height;
+    s[blueSlot+6] = 0;
+    step();
+    return s;
+  }
+  const hidden = opening(3,24);
+  assert.equal(hidden[blueSlot+7],-1);
+  assert.equal(hidden[44],0);
+  assert.ok(hidden[blueSlot]>-60);
+  assert.equal(opening(3,0)[44],1);
+  assert.equal(opening(3,24,48)[44],1);
+  const battery = opening(18,24);
+  assert.equal(battery[blueSlot+7],-1);
+  assert.equal(battery[56],1);
+  assert.notEqual(battery[shell],60,'An unseen target should cause mortar scatter');
+});
+
+test('a screened enemy gives way to an exposed target within rifle range', () => {
+  for (const desert of [false,true]) {
+    const structures = desert ? [] : [house(0,0)];
+    const {state:s, step} = deploy(platoon(3), platoon(0,0), 23, [0,0], {desert,structures,hour:12});
+    s.fill(0,sand,sand+161*121);
+    if(desert) s[sand+60*161+80] = 48;
+    s.set([-50,0],blueSlot);
+    s.set([50,0],redSlot);
+    s.set([-50,120],redSlot+stride);
+    s[blueSlot+6] = 0;
+    step();
+    assert.equal(s[blueSlot+7],2);
+    assert.equal(s[redSlot+2],s[redSlot+3]);
+    assert.ok(s[redSlot+stride+2]<s[redSlot+stride+3]);
+  }
+});
+
+test('advancing troops skirt a deep hollow, slow on a steep climb and keep pace on a plateau', () => {
+  function advance(base, ahead, width) {
+    const {state:s, step} = deploy(platoon(0),platoon(0), 24, [0,0], {desert:true,storm:true,hour:12});
+    s.set([-30,0],blueSlot);
+    s.set([45,0],redSlot);
+    s.fill(base,sand,sand+161*121);
+    for(let y=60-width;y<=60+width;y++) s.fill(ahead,sand+y*161+79,sand+y*161+82);
+    step();
+    return [s[blueSlot]+30,s[blueSlot+1]];
+  }
+  const flat=advance(0,0,0);
+  assert.deepEqual(advance(80,80,0),flat);
+  const climb=advance(0,30,3);
+  assert.ok(climb[0]>0 && climb[0]<flat[0]);
+  const bend=advance(0,-20,0);
+  assert.ok(bend[0]>0 && Math.abs(bend[1])>.2);
 });
 
 test('both earthwork types reduce damage from incoming fire', () => {
@@ -691,6 +786,7 @@ test('smoke blocks direct fire from either side but permits indirect and close f
   assert.equal(exchange(3,120,65)[44],2);
   assert.equal(exchange(3,35,0)[44],2);
   assert.equal(exchange(18,120,0)[56],1);
+  assert.equal(exchange(18,45,0)[44],0, 'A mortar crew using sidearms needs a clear shot');
 });
 
 test('an occupied window draws a delayed grenade before the squad storms the house', () => {
@@ -966,7 +1062,7 @@ test('field medics have two treatments and cannot revive a fatal casualty', () =
 });
 
 test('a shell lands on its original ground target after its gunner falls', () => {
-  const {state:s,step}=deploy(platoon(18,0),platoon(8,8));
+  const {state:s,step}=deploy(platoon(18,0),platoon(8,8),1,[0,0],{hour:12});
   const crew=header+stride, first=header+2*stride, second=first+stride;
   s.set([-400,0],header);
   s.set([-100,0],crew);
@@ -997,6 +1093,45 @@ test('wind moves sand without creating or destroying it', () => {
   assert.ok(s[38] > revision);
   assert.ok(ground.some((h, i) => Math.abs(h - initial[i]) > 1));
   assert.ok(Math.abs(sum(ground) - sum(initial)) < .1);
+});
+
+test('gusts gradually carve new hollows while the main dune stays in place', () => {
+  const {state:s, step} = deploy(army(1), army(1), 91, [0, 0], {desert:true, storm:true});
+  const ground = s.subarray(sand, sand + 161 * 121), initial = ground.slice();
+  const peak = initial.indexOf(Math.max(...initial));
+  const previous = initial.slice();
+  let maxChange = 0;
+  for (let tick = 0; tick < 15 * hz; tick++) {
+    const revision = s[38];
+    assert.equal(step(), 0);
+    if (s[38] === revision) continue;
+    for (let i = 0; i < ground.length; i++) {
+      maxChange = Math.max(maxChange, Math.abs(ground[i] - previous[i]));
+    }
+    previous.set(ground);
+  }
+  assert.ok(maxChange < 2.5, `Sudden change of ${maxChange} in one update`);
+  assert.ok(ground[peak] > initial[peak] * .8);
+  assert.ok(ground.some((h, i) => h < -10 && initial[i] > -5));
+  assert.ok(Math.abs(sum(ground) - sum(initial)) < .1);
+});
+
+test('soldiers can climb safely until sand starts sliding onto them', () => {
+  const {state:s, step} = deploy(army(1), army(1), 91, [0, 0], {desert:true, storm:true});
+  const ground = s.subarray(sand, sand + 161 * 121);
+  const cell = 38 * 161 + 30;
+  ground.fill(20);
+  for (let y = -3; y <= 3; y++) ground.fill(40, cell + 161 * y - 3, cell + 161 * y + 4);
+  for (let i = 0; i < 3; i++) step();
+  // Move onto a stationary terrace, then let a steep upwind face slide onto it.
+  s.set([-750, -330], blueSlot);
+  step();
+  assert.equal(s[blueSlot + 19], 40);
+  assert.equal(s[blueSlot + 18], 0);
+  ground[cell - s[51]] = 150;
+  step();
+  step();
+  assert.ok(s[blueSlot + 18] > 0);
 });
 
 test('towering dunes raise fear even before the enemy comes into view', () => {
@@ -1114,4 +1249,78 @@ test('simultaneous fatal wounds draw only once both armies have no survivors', (
   const finished = s.slice();
   assert.equal(step(), 3);
   assert.deepEqual(s, finished);
+});
+
+test('riflemen move sideways into fieldworks and fire from cover on every map', () => {
+  for (const field of [{}, {desert: true}, {city: true}]) {
+    for (const cover of [1, 2]) {
+      const {state: s, step} = deploy(platoon(3), platoon(3), 17, [0, 0], field);
+      if (field.desert) s.fill(0, sand, shell); // Flat test strip.
+      s.set([-78, 0], blueSlot);
+      s.set([52, 0], redSlot);
+      s.set([cover, -58, 56], works);
+      s[blueSlot + 6] = 70;
+      s[redSlot + 6] = 1000;
+      for (let tick = 0; tick < 69; tick++) assert.equal(step(), 0);
+      assert.ok(s[blueSlot + 1] >= 30);
+      assert.equal(s[blueSlot + 14], cover);
+      step();
+      assert.equal(s[blueSlot + 8], 70);
+      assert.equal(s[blueSlot + 14], cover);
+    }
+  }
+});
+
+test('a section spreads three shooters along its lip without drawing in the whole squad', () => {
+  const {state: s, step} = deploy(platoon(3, 3, 3, 3), platoon(3), 17);
+  for (let j = 0; j < 4; j++) s.set([-116, 22 * j - 33], header + j * stride);
+  s.set([16, 0], header + 4 * stride);
+  for (let j = 0; j < 5; j++) s[header + j * stride + 6] = 1000;
+  s.set([1, -68, 0], works);
+  for (let tick = 0; tick < 110; tick++) assert.equal(step(), 0);
+  const seated = [0, 1, 2, 3].filter(j => s[header + j * stride + 14] === 1);
+  assert.equal(seated.length, 3);
+  const ys = seated.map(j => s[header + j * stride + 1]).sort((a, b) => a - b);
+  assert.ok(ys[1] - ys[0] > 18 && ys[2] - ys[1] > 18);
+});
+
+test('riflemen keep a clear shot when a post is out of range or screened, and tanks ignore posts', () => {
+  for (const kind of [3, 8]) {
+    const {state: s, step} = deploy(platoon(kind), platoon(3), 17);
+    const x = kind === 3 ? -78 : -34;
+    s.set([x, 0], blueSlot);
+    s.set([52, 0], redSlot);
+    s[blueSlot + 6] = s[redSlot + 6] = 1000;
+    s.set([1, kind === 3 ? -135 : -17, 56], works);
+    for (let tick = 0; tick < 80; tick++) assert.equal(step(), 0);
+    assert.equal(s[blueSlot], x);
+    assert.equal(s[blueSlot + 1], 0);
+  }
+  // A house beyond the shooter's detour radius cuts both the trench
+  // and tree off from the target while leaving the current lane open.
+  const structures = [[3, 32, 13, 10, 1], tree(-62, 80)];
+  const {state: s, step} = deploy(platoon(3), platoon(3), 17, [0, 0], {structures});
+  s.set([-78, 0], blueSlot);
+  s.set([52, 0], redSlot);
+  s.set([1, -62, 80], works);
+  assert.equal(step(), 0);
+  assert.equal(s[blueSlot + 1], 0);
+  s[structuresAt + 5] = 0; // The rubble leaves a clear shot from the trench.
+  assert.equal(step(), 0);
+  assert.ok(s[blueSlot + 1] > 0);
+});
+
+test('distant trench lines release their defenders and fight to a result', () => {
+  const {state: s, step} = deploy(platoon(3), platoon(3), 17);
+  s.set([-220, 0], blueSlot);
+  s.set([220, 0], redSlot);
+  s.set([1, -220, 0, 1, 220, 0, 2, -136, 0, 2, 136, 0], works);
+  s[blueSlot + 6] = s[redSlot + 6] = 20;
+  for (let tick = 0; tick < 120; tick++) assert.equal(step(), 0);
+  assert.equal(s[blueSlot + 14], 1);
+  assert.equal(s[redSlot + 14], 1);
+  for (let tick = 120; tick < 180 * hz; tick++) {
+    if (step()) return assert.ok(s[27] === 0 || s[28] === 0);
+  }
+  assert.fail('The opposing trench lines never closed with one another');
 });

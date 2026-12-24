@@ -39,7 +39,13 @@ const Weather = (() => {
     const sat = a => Math.min(1, Math.max(0, a));
     let density, streak, pixels;
 
-    function clouds(width, height, wind, darkness, strength, panX, panY) {
+    function opacityAt(row, x, width) {
+      const u = Math.min(width - 1, Math.max(0, x)), i = Math.floor(u);
+      const a = density[row+i], b = density[row+Math.min(width-1,i+1)];
+      return a + (u-i)*(b-a);
+    }
+
+    function clouds(width, height, wind, darkness, strength, panX, panY, sunX) {
       // Limit the cost even on ultra-wide monitors; upsample in the same
       // pixel-art style as the battlefield when compositing the atmosphere.
       const scale = Math.min(1, 192 / Math.sqrt(width * height));
@@ -75,20 +81,24 @@ const Weather = (() => {
 
       // Read the optical density toward the sun. Lit leading edges and
       // self-shadowed interiors give advancing columns a sense of volume.
+      const nearX = sunX*5, farX = sunX*16;
       for (let y = 0, p = 0; y < h; y++) {
         const dy = y/h - .5;
+        const nearRow = Math.max(0,y-3)*w, farRow = Math.max(0,y-9)*w;
         for (let x = 0; x < w; x++, p++) {
           const dx = x/w - .5;
           const body = density[p], spark = streak[p];
-          const near = density[Math.max(0,y-3)*w+Math.max(0,x-5)];
-          const far = density[Math.max(0,y-9)*w+Math.max(0,x-16)];
+          const near = opacityAt(nearRow, x+nearX, w);
+          const far = opacityAt(farRow, x+farX, w);
           const light = sat(.67 + .19*body - .48*near - .32*far + spark*.78);
           const rim = sat((dx*dx + dy*dy)*3.65);
-          const opacity = .09 + body*(.54 + .27*rim) + spark*.32 + rim*.062;
+          // Keep drifting banks dense at the periphery and let the ground
+          // and troop silhouettes show through the thinner centre.
+          const opacity = .065 + body*(.39 + .36*rim) + spark*.21 + rim*.062;
           bytes[p*4]   = 19 + light*69 + daylight*(96 + light*73);
           bytes[p*4+1] = 22 + light*75 + daylight*(54 + light*68);
           bytes[p*4+2] = 37 + light*86 + daylight*(6 + light*48);
-          bytes[p*4+3] = 255 * strength * Math.min(.86, opacity);
+          bytes[p*4+3] = 255 * strength * Math.min(.80, opacity);
         }
       }
       return pixels;
@@ -100,7 +110,7 @@ const Weather = (() => {
   const fog = document.createElement('canvas');
   const brush = fog.getContext('2d');
   let lastCloudTime = -Infinity, lastX, lastY, lastDark, lastStrength, lastWidth, lastHeight;
-  let lastSeed, lastFrozen, pending = false, discard = false;
+  let lastSeed, lastFrozen, lastSun, pending = false, discard = false;
 
   function display(pixels) {
     if (fog.width !== pixels.width) fog.width = pixels.width;
@@ -191,6 +201,9 @@ const Weather = (() => {
     if (intensity < .1 || !w || !h) return;
     const t = reducedMotion ? 0 : seconds;
     const wind = t + .17*Math.sin(t*1.65) + .22*Math.sin(t*.75);
+    // The cloud sheet mirrors with the wind. Its sun stays over the same
+    // side of the dunes whichever way the storm is heading.
+    const sunX = Math.cos(state[39]*Math.PI*2) * (direction < 0 ? -1 : 1);
     ctx.save();
     if (direction < 0) {
       ctx.translate(w, 0);
@@ -202,9 +215,9 @@ const Weather = (() => {
     const frozen = reducedMotion || phase==='paused' || dialogs.some(d=>d.open);
     const changed = lastSeed !== state[24] || lastWidth !== w || lastHeight !== h || frozen !== lastFrozen;
     const update = Math.abs(t - lastCloudTime) >= 1/32 || lastX !== panX || lastY !== panY ||
-      (lastCloudTime===t && (lastDark !== darkness || lastStrength !== intensity));
+      (lastCloudTime===t && (lastSun !== sunX || lastDark !== darkness || lastStrength !== intensity));
     if (changed || (update && (!pending || frozen))) {
-      const args = [w, h, wind, darkness, intensity, panX, panY];
+      const args = [w, h, wind, darkness, intensity, panX, panY, sunX];
       if (painter && !changed && !frozen) {
         pending = true;
         discard = false;
@@ -216,6 +229,7 @@ const Weather = (() => {
       lastSeed = state[24];
       lastFrozen = frozen;
       lastCloudTime = t;
+      lastSun = sunX;
       lastDark = darkness;
       lastStrength = intensity;
       lastWidth = w;

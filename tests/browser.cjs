@@ -306,6 +306,49 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   assert.deepEqual(errors,[]);
 });
 
+test('clock changes preview in place, follow battle speed and survive a reset to deployment', async t => {
+  const browser = await chromium.launch({executablePath:process.env.CHROME_PATH});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:390,height:844}, hasTouch:true});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  await page.goto(pathToFileURL(path.join(__dirname,'..','index.html')).href);
+  const settings = () => page.evaluate(()=>[state[22], state[23], state[36], $('#timer').textContent]);
+  const deployment = () => page.evaluate(()=>[state[24],state[26],cx,cy,...state.slice(header,header+stride*state[25])]);
+  const initial = await deployment();
+  assert.deepEqual(await settings(),[0,72,.5,'06:00']);
+  await page.tap('#clock');
+  await page.tap('[data-hour="0"]');
+  await page.tap('[data-seconds="300"]');
+  assert.equal(await page.locator('#duration').textContent(),'150s of daylight · 150s of night');
+  await page.tap('#time-done');
+  assert.deepEqual(await settings(),[-6,300,1,'00:00']);
+  assert.deepEqual(await deployment(),initial);
+  await page.click('#map');
+  await page.click('[data-map="winter"]');
+  assert.deepEqual(await settings(),[-6,300,1,'00:00']);
+  await page.setViewportSize({width:1366,height:768});
+  await page.click('#clock');
+  await page.click('[data-hour="18"]');
+  await page.click('[data-seconds="144"]');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await settings(),[12,144,.5,'18:00']);
+  await page.click('[data-speed="4"]');
+  await page.click('#start');
+  await page.waitForFunction(()=>state[26]>=36);
+  await page.click('#start');
+  assert.equal(await page.locator('#clock').isDisabled(),true);
+  const paused = await page.evaluate(()=>[phase,state[26],state[39]]);
+  assert.equal(paused[0],'paused');
+  assert.ok(Math.abs(paused[2]-(.5+paused[1]/(30*144)))<1e-6);
+  await page.click('#reset');
+  assert.deepEqual(await settings(),[12,144,.5,'18:00']);
+  await page.click('#reset');
+  assert.deepEqual(await settings(),[0,72,.5,'06:00']);
+  assert.deepEqual(errors,[]);
+});
+
 test('organize, place and retain distinct squads on desktop and touch', async t => {
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
   t.after(()=>browser.close());

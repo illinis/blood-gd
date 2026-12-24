@@ -262,10 +262,10 @@ const Scenery = (() => {
       rect(dirt,-4,-4,w+8,d+8);
       base();
       if(!h) return;
-      const p=P(w/2,-d/2),q=P(w/2,d/2),r=P(-w/2,d/2);
-      const cast=([x,y])=>[x+h*.85,y+h*.59];
-      poly(shade,p,cast(p),cast(q),cast(r),r);
-      stroke('#22181480',2,p,q,r);
+      // The footprint stays fixed while the light crosses the street.
+      const corners=[P(-w/2,-d/2),P(w/2,-d/2),P(w/2,d/2),P(-w/2,d/2)];
+      canvas.footprint={corners,h,shade};
+      stroke('#22181480',2,corners[1],corners[2],corners[3]);
     }
     function facade(w,d,h) {
       const walls=winter?['#736e66','#776455','#494542']:stucco;
@@ -659,7 +659,7 @@ const Scenery = (() => {
         }
       }
     }
-    // Project the silhouette cast by a tree or pole along the ground.
+    // Cache the upright silhouette separately from the dirt at its base.
     function foliage() {
       const pole=kind==='pole', date=kind==='date';
       const h=pole?(variant?14:53):52+variant*6;
@@ -713,10 +713,8 @@ const Scenery = (() => {
       cast.globalCompositeOperation='source-in';
       cast.fillStyle=shade;
       cast.fillRect(0,0,224,224);
+      canvas.shadow=shadow;
       g.globalCompositeOperation='destination-over';
-      g.setTransform(1,0,-.85,-.59,anchor,anchor);
-      g.drawImage(shadow,-anchor,-anchor);
-      base();
       footing(10,8,0);
     }
     base();
@@ -863,7 +861,7 @@ const Scenery = (() => {
 
   function collapse(g,obj,winter,portrait,age) {
     const {sx:x,sy:y,p}=obj;
-    g.drawImage(sprite(obj,winter,portrait,3),x-anchor,y-anchor);
+    g.drawImage(obj.image,x-anchor,y-anchor);
     g.save();
     if(state[p]===4) {
       const t=reduceMotion?1:Math.min(1,age/17);
@@ -918,6 +916,33 @@ const Scenery = (() => {
     g.restore();
   }
 
+  function castShadow(ctx,obj,sun) {
+    const {sx,sy,image}=obj;
+    ctx.globalAlpha=sun.opacity*obj.brightness;
+    if(image.shadow) {
+      ctx.setTransform(1,0,-sun.x,-sun.y,sx,sy);
+      ctx.drawImage(image.shadow,-anchor,-anchor);
+      ctx.resetTransform();
+    } else if(image.footprint) {
+      const {corners,h,shade}=image.footprint;
+      const dx=h*sun.x,dy=h*sun.y;
+      // Sweep only edges facing away from the sun. Fill the whole shadow
+      // once to leave no seam where two walls meet.
+      ctx.fillStyle=shade;
+      ctx.beginPath();
+      for(let k=0;k<4;k++) {
+        const [a,b]=corners[k], [c,d]=corners[(k+1)%4];
+        if((c-a)*dy >= (d-b)*dx) continue;
+        ctx.moveTo(sx+a,sy+b);
+        ctx.lineTo(sx+c,sy+d);
+        ctx.lineTo(sx+c+dx,sy+d+dy);
+        ctx.lineTo(sx+a+dx,sy+b+dy);
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
+  }
+
   function draw(ctx,state,winter,portrait,fxTick,live) {
     if(!items.length) return;
     const {width,height}=ctx.canvas;
@@ -928,36 +953,39 @@ const Scenery = (() => {
       active[(a.shelter-structuresAt)/structureStride].occupants.push(a);
     }
     ctx.save();
+    // Project shadows onto the ground before painting any upright object.
+    // Otherwise a foreground tree could lay its shadow across a roof.
+    const sun=Lighting.sun(state);
     for(const obj of items) {
-      const [u,v]=obj.p?screenAt(obj.x,obj.y):project(obj.x,obj.y);
-      obj.sx=Math.round(obj.p?u:cx+u);
-      obj.sy=Math.round(obj.p?v:cy+v);
+      const [u,v]=screenAt(obj.x,obj.y);
+      const x=obj.sx=Math.round(u),y=obj.sy=Math.round(v);
+      obj.lamps=null;
+      obj.image=null;
+      if(x < -anchor || y < -anchor || x>width+anchor || y>height+anchor) continue;
+      const p=obj.p, fallen=p && state[p+7]>0;
+      const hp=p && state[p]!==5 ? state[p+5]/(state[p]===3?90:32) : 1;
+      const stage=fallen?3:hp===1?0:hp>.46?1:2;
+      obj.image=sprite(obj,winter,portrait,stage);
+      obj.hp=hp;
+      obj.brightness=fallen?1:opacity(obj,x,y,live);
+      if(sun.opacity) castShadow(ctx,obj,sun);
     }
     items.sort((a,b)=>a.sy-b.sy);
     for(const obj of items) {
-      const {sx:x,sy:y,p}=obj;
-      obj.lamps=null;
-      if(x < -anchor || y < -anchor || x>width+anchor || y>height+anchor) continue;
-      const building=p && state[p]===3;
-      const hp=p && state[p]!==5 ? state[p+5]/(building?90:32) : 1;
+      const {sx:x,sy:y,p,hp,image}=obj;
+      if(!image) continue;
+      ctx.globalAlpha=obj.brightness;
       if(p && state[p+7]>0) {
         const age=fxTick-state[p+7];
-        ctx.globalAlpha=1;
         collapse(ctx,obj,winter,portrait,age);
         fragments(ctx,obj,winter,age,true);
         continue;
       }
-      const stage=hp===1?0:hp>.46?1:2;
-      ctx.globalAlpha=opacity(obj,x,y,live);
-      const image=sprite(obj,winter,portrait,stage);
       ctx.drawImage(image,x-anchor,y-anchor);
-      if(image.lamps && state[36]) {
-        obj.lamps=image.lamps;
-        obj.brightness=ctx.globalAlpha;
-      }
+      if(image.lamps && state[36]) obj.lamps=image.lamps;
       if(obj.smoke) Ordnance.smoulder(ctx,x,y,obj.smoke);
       if(!p) continue;
-      if(building && obj.occupants.length) garrison(ctx,obj,portrait,fxTick);
+      if(state[p]===3 && obj.occupants.length) garrison(ctx,obj,portrait,fxTick);
       if(hp<1) fragments(ctx,obj,winter,fxTick-state[p+6],false);
       if(soldier || hp<1) markers(ctx,obj,soldier,hp,fxTick);
     }

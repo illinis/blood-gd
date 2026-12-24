@@ -80,7 +80,8 @@ priv fn occupy(mut s: [f32]) {
 
 // Reserve at most one approaching soldier for each free place. Reconsider
 // the route each tick: a moving target or lost roof may change the choice.
-priv fn approach_cover(mut s: [f32], j: u64, target: u64, reach: f32, closing: bool, mut routes: [u32]) -> bool {
+priv fn approach_cover(mut s: [f32], j: u64, target: u64, reach: f32, closing: bool,
+    mut routes: [u32], blocks: [u32]) -> bool {
     let i = slot(j)
     let h = post(j)
     let kind = s[i + 5].to_u64()
@@ -120,10 +121,18 @@ priv fn approach_cover(mut s: [f32], j: u64, target: u64, reach: f32, closing: b
             score += lateral * lateral
         } else if (s[26] > 240.0 || range <= reach) && remaining > reach * reach { continue }
         if s[h + 2] == (n + 1).to_f32() { score *= 0.6 }
-        if score < best {
-            best = score
-            choice = n + 1
+        if score >= best { continue }
+        // An in-range firing position is only useful if the shooter
+        // can still see past the nearest crest or intervening house.
+        if kind != 18 && remaining <= reach * reach {
+            if screened(s, blocks, p + 1, target) { continue }
+            if s[33] == 1.0 {
+                let eye = ground(s, s[p + 1], s[p + 2]) + if building { 20.0f32 } else { 10.0f32 }
+                if buried_lane(s, s[p + 1], s[p + 2], eye, s[target], s[target + 1], viewpoint(s, target)) { continue }
+            }
         }
+        best = score
+        choice = n + 1
     }
     s[h + 2] = choice.to_f32()
     if choice == 0 { return false }

@@ -22,7 +22,7 @@ function unproject(sx,sy) {
   return {sx,sy,x,y};
 }
 
-let lastNight;
+let lastNight,lastMorning;
 function updateSky() {
   const clock=state[39]+.25;
   const minutes=Math.round(clock*1440);
@@ -32,17 +32,20 @@ function updateSky() {
   $('#timer').textContent=stamp;
   const dayLabel='Day '+day;
   if($('#day').textContent!==dayLabel) $('#day').textContent=dayLabel;
-  $('#clock').classList.toggle('night',night>.45);
+  const morning=minutes%1440<720;
+  const dark=night>.5 || (night===.5 && !morning);
+  $('#clock').classList.toggle('night',dark);
   if(phase==='setup' || phase==='paused') {
-    $('#climate').textContent=state[35]?'Sandstorm':isWinter()?'Snowfall':isCity()?'Street fighting':night>.45?'Nightfall':'Clear skies';
+    $('#climate').textContent=state[35]?'Sandstorm':isWinter()?'Snowfall':isCity()?'Street fighting':dark?'Nightfall':'Clear skies';
     $('#visibility').textContent='Sight '+Math.round(100*state[37]/235)+'%';
     $('#accuracy').textContent='Aim '+Math.round(100-52*state[35]-12*night)+'%';
   }
-  if(night===lastNight) return;
+  if(night===lastNight && morning===lastMorning) return;
   lastNight=night;
-  const twilight=(1-Math.abs(night*2-1))*.28;
+  lastMorning=morning;
+  const twilight=4*night*(1-night)*.28;
   $('#light').style.background=`linear-gradient(#0b1016a6,transparent 27%,transparent 65%,#080c12a6),
-    linear-gradient(145deg,rgba(227,111,46,${twilight}),transparent),
+    linear-gradient(${morning?215:145}deg,rgba(227,111,46,${twilight}),transparent),
     rgba(9,18,37,${.025+.18*night})`;
 }
 

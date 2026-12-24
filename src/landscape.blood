@@ -1,0 +1,99 @@
+namespace skirmish
+
+// Sample inside the line of sight at less than one sand cell per step.
+// Endpoints are absolute elevations, so a high window can see over a crest.
+priv fn buried_lane(s: [f32], x: f32, y: f32, eye: f32, tx: f32, ty: f32, dest: f32) -> bool {
+    let dx = tx - x
+    let dy = ty - y
+    let steps = (std.f32.sqrt(dx * dx + dy * dy) / 10.0f32).to_u64() + 1
+    for k in 1..steps {
+        let t = k.to_f32() / steps.to_f32()
+        if ground(s, x + t * dx, y + t * dy) >= eye + t * (dest - eye) { return true }
+    }
+    false
+}
+
+priv fn viewpoint(s: [f32], i: u64) -> f32 {
+    s[i + 19] + if s[i + 14] == 3.0 { 20.0f32 } else if s[i + 16] == 2.0 { 4.0f32 }
+        else if heavy(s[i + 5].to_u64()) { 14.0f32 } else { 10.0f32 }
+}
+
+priv fn terrain_blocks(s: [f32], blocks: [u32], i: u64, target: u64) -> bool {
+    (s[54] > 0.0 && screened(s, blocks, i, target)) ||
+        (s[33] == 1.0 && buried_lane(s, s[i], s[i + 1], viewpoint(s, i),
+            s[target], s[target + 1], viewpoint(s, target)))
+}
+
+// A nearby enemy behind a wall, smoke or a dune need not tie up a rifle
+// when another target is exposed. Bound the ray tests in dense formations.
+priv fn clear_target(s: [f32], i: u64, target: u64, reach: f32, heads: [u32], links: [u32], blocks: [u32]) -> u64 {
+    let x = s[i]
+    let y = s[i + 1]
+    let left = sector_column(std.f32.max(-915.0f32, x - reach))
+    let right = sector_column(std.f32.min(915.0f32, x + reach))
+    let top = sector_row(std.f32.max(-429.0f32, y - reach)) / 26
+    let bottom = sector_row(std.f32.min(429.0f32, y + reach)) / 26
+    let best = reach * reach
+    let chosen = target
+    let probes = 0u64
+    for row in top..bottom+1 {
+        for col in left..right+1 {
+            let link = heads[row * 26 + col]
+            while link != 0 {
+                let j = link.to_u64() - 1
+                link = links[j]
+                let k = slot(j)
+                if k == target || s[k + 4] == s[i + 4] || s[k + 2] <= 0.0 { continue }
+                let dx = s[k] - x
+                let dy = s[k + 1] - y
+                let d2 = dx * dx + dy * dy
+                if d2 > best { continue }
+                probes += 1
+                if d2 <= 1600.0 || (!(s[55] == 1.0 && obscured(s, i, k)) && !terrain_blocks(s, blocks, i, k)) {
+                    chosen = k
+                    best = d2
+                }
+                if probes == 12 { return chosen }
+            }
+        }
+    }
+    chosen
+}
+
+// Estimate the effort of crossing the next two sand cells. A deep swale
+// is especially dangerous during a storm. An elevated plateau is level.
+priv fn slope_cost(s: [f32], i: u64, dx: f32, dy: f32) -> f32 {
+    let h = ground(s, s[i] + dx * 30.0f32, s[i + 1] + dy * 30.0f32)
+    let rise = h - s[i + 19]
+    let grade = if rise > 0.0 { rise } else { -rise * 0.38f32 }
+    grade + std.f32.max(0.0f32, -5.0f32 - h) * (0.65f32 + 2.0f32 * s[35])
+}
+
+priv fn dune_step(s: [f32], j: u64, mut motion: [f32]) {
+    let vx = motion[2 * j]
+    let vy = motion[2 * j + 1]
+    let speed2 = vx * vx + vy * vy
+    if speed2 < 0.01 { return }
+    let i = slot(j)
+    let speed = std.f32.sqrt(speed2)
+    let dx = vx / speed
+    let dy = vy / speed
+    let cost = slope_cost(s, i, dx, dy)
+    if cost <= 4.0 { return }
+    // Try an oblique path, preserving forward progress even when the
+    // whole ridge is steep. Don't pull troops out of assigned cover.
+    if cost > 8.0 && s[i + 14] == 0.0 && s[post(j) + 2] == 0.0 {
+        let left = slope_cost(s, i, dx * 0.8f32 - dy * 0.6f32, dy * 0.8f32 + dx * 0.6f32)
+        let right = slope_cost(s, i, dx * 0.8f32 + dy * 0.6f32, dy * 0.8f32 - dx * 0.6f32)
+        let easier = std.f32.min(left, right)
+        if easier + 4.0f32 < cost {
+            let turn = if left <= right { 0.6f32 } else { -0.6f32 }
+            vx = speed * (dx * 0.8f32 - dy * turn)
+            vy = speed * (dy * 0.8f32 + dx * turn)
+            cost = easier
+        }
+    }
+    let pace = std.f32.clamp(1.0f32 - (cost - 4.0f32) * 0.014f32, 0.58f32, 1.0f32)
+    motion[2 * j] = vx * pace
+    motion[2 * j + 1] = vy * pace
+}

@@ -1,7 +1,7 @@
 namespace skirmish
 
 // Two adjacent 161 by 121 elevation fields, with 15 world units per cell.
-// The current bed begins at 24576 and the next transport step at 44057.
+// The current bed begins at 24576 and the previous bed at 44057.
 // Wind and combat have separate random streams so a shot can't move a dune.
 priv fn sand_roll(mut s: [f32]) -> f32 {
     let n = (s[49].to_u32() * 25173u32 + 13849u32) % 65536u32
@@ -10,48 +10,84 @@ priv fn sand_roll(mut s: [f32]) -> f32 {
 }
 
 priv fn climate(mut s: [f32]) {
-    let tick = s[26].to_u64()
-    // Start at 06:00. The sun sets at 18:00 and rises again after 36s.
-    let cycle = 1080u64
-    s[39] = s[26] / cycle.to_f32()
-    let t = (tick % cycle).to_f32()
-    let night = std.f32.clamp((270.0f32 - std.f32.abs(t - 810.0f32)) / 108.0f32, 0.0f32, 1.0f32)
-    let surge = std.f32.abs((tick % 139).to_f32() - 69.0f32) / 70.0f32
-    s[35] = if s[33] == 1.0 && s[34] == 1.0 { 0.73f32 + 0.27f32 * surge } else { 0.0f32 }
+    // Count from sunrise, including negative offsets for pre-dawn starts.
+    // The same solar phase drives the clock, visibility and cast shadows.
+    let seconds = if s[23] >= 36.0 && s[23] <= 300.0 { s[23] } else { 72.0f32 }
+    let start = if s[22] >= -6.0 && s[22] < 18.0 { s[22] } else { 0.0f32 }
+    s[39] = s[26] / (30.0f32 * seconds) + start / 24.0f32
+    let phase = s[39] - std.f32.floor(s[39])
+    let from_noon = std.f32.abs(phase - 0.25f32)
+    let offset = std.f32.min(from_noon, 1.0f32 - from_noon)
+    // Three hours of gradual twilight centered on each horizon crossing.
+    let blend = std.f32.clamp(0.5f32 + (offset - 0.25f32) * 8.0f32, 0.0f32, 1.0f32)
+    let night = blend * blend * (3.0f32 - 2.0f32 * blend)
+    // Broad fronts carry shorter gusts. Visibility and sand transport
+    // respond to the same continuous wind strength.
+    s[35] = if s[33] == 1.0 && s[34] == 1.0 {
+        0.865f32 + 0.080f32 * std.f32.sin(1.45f32 + s[26] * 0.017f32)
+            + 0.038f32 * std.f32.sin(1.10f32 + s[26] * 0.043f32)
+            + 0.017f32 * std.f32.sin(0.75f32 + s[26] * 0.092f32)
+    } else { 0.0f32 }
     s[36] = night
     s[37] = (235.0f32 - 133.0f32 * s[35]) * (1.0f32 - night * 0.35f32)
 }
 
-// Carve an erosion hollow and pile its displaced sand in a downwind crescent.
-// Both sums use the same discrete cell weights, including at the outer rim.
-priv fn blowout(mut s: [f32], col: u64, row: u64, size: u64) {
-    let removed = 0.0f32
-    let weight = 0.0f32
+// Cut an elongated swale and carry its loose surface into a curved bank
+// downwind. Work back into the wind so a grain only moves once per pulse.
+priv fn scour(mut s: [f32], cx: f32, row: u64, size: u64, strength: f32) {
     let radius = size.to_f32()
-    for pass in 0..2u64 {
-        for y in row-size..row+size+1 {
-            let dy = (y.to_f32() - row.to_f32()) / radius
-            for x in col-size..col+size+1 {
-                let dx = (x.to_f32() - col.to_f32()) / radius
-                let d = dx * dx + dy * dy
-                if d >= 1.0 { continue }
-                let index = 24576u64 + y * 161 + x
-                if d < 0.46 {
-                    if pass == 0 {
-                        // Scour only the loose surface of a mountain. Repeated
-                        // gusts can deepen a pit, but never excavate bedrock.
-                        let depth = std.f32.clamp(24.0f32 + s[index] * 0.67f32, 0.0f32, 33.0f32)
-                        let cut = (1.0f32 - d / 0.46f32) * depth
-                        removed += cut
-                        s[index] -= cut
-                    }
-                } else {
-                    let w = (1.1f32 + dx * s[51]) * (1.0f32 - std.f32.abs(d - 0.73f32) / 0.27f32)
-                    if pass == 0 { weight += w }
-                    else { s[index] += removed * w / weight }
-                }
-            }
+    let east = s[51] > 0.0
+    let col = cx.to_u64()
+    for y in row-size..row+size+1 {
+        let v = (y.to_f32() - row.to_f32()) * 1.45f32 / radius
+        let bend = v * (0.21f32 + 0.32f32 * v)
+        let carry = radius * (0.92f32 + 0.42f32 * v * v)
+        let cells = carry.to_u64()
+        let fraction = carry - cells.to_f32()
+        for n in 0..size*3+1 {
+            let x = if east { col + size * 2 - n } else { col + 1 + n - size * 2 }
+            let u = (x.to_f32() - cx) * s[51] / radius - bend
+            let w = 1.0f32 - u * u - v * v
+            if w <= 0.0 { continue }
+            let i = 24576u64 + y * 161 + x
+            let available = std.f32.max(0.0f32, s[i] + 30.0f32)
+            let cut = w * w * std.f32.min(available, strength)
+            let p = if east { i + cells } else { i - cells }
+            let q = if east { p + 1 } else { p - 1 }
+            s[i] -= cut
+            s[p] += cut * (1.0f32 - fraction)
+            s[q] += cut * fraction
         }
+    }
+}
+
+// Four independent gusts at 6..21. Each record holds a starting column,
+// row, radius and age in transport steps. Pulses last 4–6.4 seconds.
+priv fn gusts(mut s: [f32]) {
+    for n in 0..4u64 {
+        let p = 6u64 + n * 4
+        let age = s[p + 3] + 1.0f32
+        if age >= s[p + 2] * 8.0f32 {
+            // Prefer low, exposed ground. Two gusts work each half
+            // of the field independently of troop positions.
+            let side = if n % 2 == 0 { -1.0f32 } else { 1.0f32 }
+            for _trial in 0..3u64 {
+                let x = 80.0f32 + side * (5.0f32 + sand_roll(mut s) * 39.0f32)
+                let y = 34.0f32 + sand_roll(mut s) * 53.0f32
+                let h = s[24576 + y.to_u64() * 161 + x.to_u64()]
+                s[p] = x
+                s[p + 1] = y
+                if h > -5.0 && h < 25.0 { break }
+            }
+            s[p + 2] = 5.0f32 + std.f32.floor(sand_roll(mut s) * 4.0f32)
+            age = 0.0
+        }
+        s[p + 3] = age
+        if age <= 0.0 { continue }
+        let t = age / (8.0f32 * s[p + 2])
+        let pulse = std.f32.sin(t * 3.14159265f32)
+        let x = s[p] + t * s[p + 2] * 0.42f32 * s[51]
+        scour(mut s, x, s[p + 1].to_u64(), s[p + 2].to_u64(), 1.05f32 * s[35] * pulse * pulse)
     }
 }
 
@@ -90,54 +126,61 @@ priv fn init_sand(mut s: [f32]) {
         }
     }
     s[51] = 1.0
-    blowout(mut s, 71, 43, 6)
-    blowout(mut s, 94, 78, 5)
+    scour(mut s, 71.0f32, 43, 6, 25.0f32)
+    scour(mut s, 94.0f32, 78, 5, 23.0f32)
+    for n in 0..4u64 {
+        let p = 6u64 + n * 4
+        s[p + 3] = -10.0f32 * n.to_f32()
+    }
     s[38] = 1.0
     // Keep the initial layout stable while varying gusts and erosion on rematches.
     s[49] = s[24]
     s[51] = if s[24].to_u32() % 2 == 0 { 1.0f32 } else { -1.0f32 }
 }
 
+// Loose slopes trickle slowly. Steep slip faces shed extra sand onto the
+// adjacent cell, instead of diffusing the entire landscape at one rate.
+priv fn slip(delta: f32) -> f32 {
+    delta * 0.001f32 + (delta - std.f32.clamp(delta, -9.0f32, 9.0f32)) * 0.010f32
+}
+
 priv fn shift_sand(mut s: [f32]) {
     let gust = s[35]
-    let tick = s[26].to_u64()
-    // Advect loose sand downwind. Paired slope fluxes relax unstable
-    // faces. Periodic boundaries keep the field's total mass constant.
+    // Snapshot the old surface. Every flux is applied in equal and opposite
+    // amounts at a shared edge, so neither wind nor gravity adds mass.
+    for k in 24576..44057u64 { s[k + 19481] = s[k] }
     for y in 0..121u64 {
-        let row = y * 161
-        let north = if y == 0 { 19320u64 } else { row - 161 }
-        let south = if y == 120 { 0u64 } else { row + 161 }
-        let speed = 0.012f32 + gust * (0.28f32 + 0.058f32 * std.f32.sin(y.to_f32() * 0.12f32 + s[26] * 0.022f32))
+        let row = 24576u64 + y * 161
+        let speed = 0.002f32 + gust * (0.023f32 + 0.005f32 * std.f32.sin(y.to_f32() * 0.12f32 + s[26] * 0.004f32))
         for x in 0..161u64 {
-            let k = 24576u64 + row + x
-            let prev = if x == 0 { k + 160 } else { k - 1 }
-            let next = if x == 160 { k - 160 } else { k + 1 }
-            let h = s[k]
-            let upwind = if s[51] > 0.0 { prev } else { next }
-            let drift = speed * (s[upwind] - h)
-            let slide = (s[prev] + s[next] + s[24576 + north + x] + s[24576 + south + x] - h * 4.0f32) * 0.012f32
-            s[k + 19481] = h + drift + slide
+            let k = row + x
+            let east = if x == 160 { row } else { k + 1 }
+            let west = if x == 0 { row + 160 } else { k - 1 }
+            let p = if s[51] > 0.0 { east } else { west }
+            let h = s[k + 19481]
+            // Transport saturates with depth. Low ripples migrate first,
+            // while the deep cores of mountain dunes stay nearly fixed.
+            let load = h / (1.0f32 + std.f32.abs(h) / 28.0f32)
+            let drift = speed * load + slip(h - s[p + 19481])
+            let slide = if y == 120 { 0.0f32 } else { slip(h - s[k + 19481 + 161]) }
+            s[k] -= drift + slide
+            s[p] += drift
+            if y < 120 { s[k + 161] += slide }
         }
     }
-    for k in 24576..44057u64 { s[k] = s[k + 19481] }
-    if gust > 0.0 && tick % 24 == 0 {
-        // Scour both halves of the front without looking up any troop positions.
-        for t in 0..2u64 {
-            let x = 2u64 + (sand_roll(mut s) * 40.0f32).to_u64()
-            let y = 34u64 + (sand_roll(mut s) * 53.0f32).to_u64()
-            let r = 5u64 + (sand_roll(mut s) * 4.0f32).to_u64()
-            let cx = if t == 0 { 80u64 - x } else { 80u64 + x }
-            blowout(mut s, cx, y, r)
-        }
-    }
+    if gust > 0.0 { gusts(mut s) }
     s[38] += 1.0
 }
 
 priv fn ground(s: [f32], x: f32, y: f32) -> f32 {
     if s[33] != 1.0 { return 0.0 }
+    bed_height(s, 24576, x, y)
+}
+
+priv fn bed_height(s: [f32], base: u64, x: f32, y: f32) -> f32 {
     let u = 80.0f32 + x / 15.0f32
     let v = 60.0f32 + y / 15.0f32
-    let at = 24576u64 + v.to_u64() * 161 + u.to_u64()
+    let at = base + v.to_u64() * 161 + u.to_u64()
     let a = u - u.to_u64().to_f32()
     let b = v - v.to_u64().to_f32()
     let top = s[at] + a * (s[at + 1] - s[at])

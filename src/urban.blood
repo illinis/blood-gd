@@ -16,10 +16,10 @@ priv fn city_blocks(s: [f32], mut blocks: [u32]) {
 // A ray may leave or enter the building at either endpoint. A third
 // building in the lane interrupts direct fire. Rubble never seals a street.
 priv fn screened(s: [f32], blocks: [u32], i: u64, target: u64) -> bool {
-    let x = s[i]
-    let y = s[i + 1]
-    let tx = s[target]
-    let ty = s[target + 1]
+    screened_line(s, blocks, s[i], s[i + 1], s[target], s[target + 1])
+}
+
+priv fn screened_line(s: [f32], blocks: [u32], x: f32, y: f32, tx: f32, ty: f32) -> bool {
     let dx = tx - x
     let dy = ty - y
     let length = dx * dx + dy * dy

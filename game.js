@@ -39,7 +39,8 @@ const rate = 30;
 const maps = $('#maps'), fieldWeather = $('#weather');
 const isWinter=()=>$('#game').classList.contains('winter');
 const isCity=()=>$('#game').classList.contains('city');
-const dialogs = [maps,guide,$('#squad-board')];
+const timeSettings=$('#time-settings');
+const dialogs = [maps,guide,$('#squad-board'),timeSettings];
 const armyPanels = all('.army');
 const health = all('.side');
 const custom = [new Map(),new Map()];
@@ -121,6 +122,7 @@ function setPhase(next) {
   lastView={};
   const locked=phase!=='setup';
   $('#map').disabled=locked;
+  $('#clock').disabled=locked;
   if(locked) stopBuilding();
   if(locked) { closeEditor(); clearSelection(); }
   $('#game').classList.toggle('playing',phase!=='setup');
@@ -227,9 +229,10 @@ function step() {
     actor.moving=Math.abs(dx)+Math.abs(dy)>.14;
     actor.x=x; actor.y=y;
     rememberInjury(actor,tick);
-    // Between shots, infantry crouch behind the broken masonry.
+    // Reload below the lip of a trench, sandbag wall or broken masonry.
+    const cover=state[i+14], lowCover=cover===1 || cover===2 || cover===5;
     actor.cowering=actor.status===0 && (tick<state[actor.brain+1] ||
-      (state[i+14]===5 && !actor.moving && tick-state[i+8]>8 && state[i+6]>5 && kind!==12) ||
+      (lowCover && !largeUnit(kind) && ranged.has(kind) && !actor.moving && tick-state[i+8]>8 && state[i+6]>5) ||
       (kind===19 && tick-state[actor.brain+3]<15));
     if (tick===state[i+9] && state[i+16]!==5) {
       hit=true;
@@ -592,6 +595,31 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+function setupClock() {
+  const hours=all('[data-hour]'), lengths=all('[data-seconds]');
+  function refresh() {
+    for(const btn of hours) btn.setAttribute('aria-pressed',+btn.dataset.hour===state[22]+6);
+    for(const btn of lengths) btn.setAttribute('aria-pressed',+btn.dataset.seconds===state[23]);
+    const half=state[23]/2;
+    $('#duration').textContent=half+'s of daylight · '+half+'s of night';
+  }
+  $('#clock').onclick=()=>{
+    refresh();
+    timeSettings.showModal();
+  };
+  for(const btn of [...hours,...lengths]) btn.onclick=()=>{
+    if(btn.hasAttribute('data-hour')) state[22]=+btn.dataset.hour-6;
+    else state[23]=+btn.dataset.seconds;
+    // Refresh the sky without re-rolling combat, moving the camera or
+    // rebuilding the squads the player has just arranged.
+    simulate(2);
+    updateSky();
+    lastView={};
+    refresh();
+  };
+  state[23]=72;
+}
+
 function setupControls() {
   canvas.addEventListener('contextrestored',()=>{
     ctx.imageSmoothingEnabled=false;
@@ -599,6 +627,7 @@ function setupControls() {
   });
   all('[data-art]').forEach(el=>Art.icon(el,el.dataset.art,+!!el.closest('.red')));
   setupDeployment();
+  setupClock();
   Squads.setup();
   prepareWorks();
   Camera.setup();
@@ -633,6 +662,8 @@ function setupControls() {
     if (phase==='setup') {
       roster.splice(0,roster.length,...defaults,...defaults);
       shapes.fill(0);
+      state[22]=0;
+      state[23]=72;
       resetWorks();
       custom.forEach(m=>m.clear());
       Squads.reset();

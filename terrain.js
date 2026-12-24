@@ -42,16 +42,24 @@ const Terrain = (() => {
     return ground(sx, sy + (near + far) * .5, portrait);
   }
 
-  // Follow low sunlight across successive ridgelines. A steep windward
-  // face gets a bright rim and casts a long shadow down the slip face.
+  // Trace the same sun as the soldiers' shadows, in ground coordinates.
+  // Step along the dominant axis and interpolate between the two up-sun
+  // neighbours so that the horizon moves continuously with the light.
   function shade(state, portrait) {
-    const sx = portrait ? -.39 : 1;
-    const length = Math.sqrt(1 + sx * sx);
-    const fall = .26 * step * length;
+    const sun = Lighting.sun(state);
+    const altitude = Math.max(0, Math.sin(state[39] * Math.PI * 2));
+    const [sx, sy] = ground(sun.x, sun.y, portrait);
+    const east = sx < 0 ? -1 : 1, south = sy < 0 ? -1 : 1;
+    const axial = Math.max(Math.abs(sx), Math.abs(sy)), length = Math.hypot(sx, sy);
+    const alongY = Math.abs(sy) >= Math.abs(sx);
+    const forward = alongY ? cols * south : east, side = alongY ? east : cols * south;
+    const fraction = Math.min(Math.abs(sx), Math.abs(sy)) / axial;
+    const fall = (.23 + .62 * altitude) * step * length / axial;
+    const contrast = 1 - state[35] * .18 - state[36] * .25;
     minH = Infinity;
     maxH = -Infinity;
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < cols; x++) {
+    for (let y = south > 0 ? 0 : rows - 1; y >= 0 && y < rows; y += south) {
+      for (let x = east > 0 ? 0 : cols - 1; x >= 0 && x < cols; x += east) {
         const p = y * cols + x, i = base + p, h = state[i];
         minH = Math.min(minH, h);
         maxH = Math.max(maxH, h);
@@ -60,27 +68,35 @@ const Terrain = (() => {
           light[p] = 9;
           continue;
         }
-        const prev = p - cols;
-        const ridge = portrait ? .61 * horizon[prev] + .39 * horizon[prev + 1] : horizon[prev - 1];
+        const prev = p - forward;
+        const ridge = horizon[prev] + fraction * (horizon[prev - side] - horizon[prev]);
         horizon[p] = Math.max(h, ridge - fall);
         const dx = (state[i + 1] - state[i - 1]) / (2 * step);
         const dy = (state[i + cols] - state[i - cols]) / (2 * step);
-        const slope = (dx * sx + dy) / length;
-        const shadow = Math.min(1, (horizon[p] - h) * .22);
-        const relief = Math.max(-3, Math.min(3.8, h * (h < 0 ? .16 : .027)));
-        const rim = Math.max(0, Math.min(2, (2*h - state[i-1] - state[i+1]) * .09));
-        light[p] = 9 + relief + rim + Math.max(-5, Math.min(6, slope * 16)) - shadow * 4.4;
+        const slope = (dx * sx + dy * sy) / (length * Math.sqrt(1 + dx*dx + dy*dy));
+        const shadow = Math.min(1, (horizon[p] - h) * .13);
+        const relief = Math.max(-2.5, Math.min(3.6, h * (h < 0 ? .12 : .025)));
+        const rim = Math.max(0, Math.min(1.5, (2*h - state[i-1] - state[i+1]) * .08));
+        const direct = Math.max(-5, Math.min(6, slope * (14 - 3 * altitude)));
+        light[p] = 9 + altitude + relief + contrast * (rim + direct - shadow * 3.7);
       }
     }
   }
 
   // Cool rock in shadow, wind-scoured ochre, then pale sandstone.
-  const colors = [
+  const palette = [
     0x453535, 0x513b36, 0x5c443b, 0x6d5041, 0x795941, 0x886548,
     0x956f4d, 0xa07c56, 0xae895f, 0xba9165, 0xc39b70, 0xcda474,
     0xd5ae7a, 0xdeb783, 0xe5bf8c, 0xeac694, 0xf1cd9d, 0xf7d6aa,
     0xf6dbb3, 0xfbe3bf, 0xffedce
-  ].map(c => ((c & 255) << 16) | (c & 65280) | (c >>> 16));
+  ];
+  // Finer steps keep broad, slowly moving penumbras from flashing between
+  // the palette stops. Prepack the interpolated colours in canvas order.
+  const colors = Uint32Array.from({length: (palette.length - 1) * 4 + 1}, (_, n) => {
+    const i = n >> 2, a = palette[i], b = palette[i + 1] ?? a, t = (n & 3) * .25;
+    const mix = shift => Math.round(((a >> shift) & 255) * (1-t) + ((b >> shift) & 255) * t);
+    return (mix(0) << 16) | (mix(8) << 8) | mix(16);
+  });
 
   // World-anchored wind ripples. All wave numbers close on a 512-unit
   // seam, so the pattern tiles even as the camera crosses a tile edge.
@@ -168,14 +184,53 @@ const Terrain = (() => {
         const tone = brightness + texture[ripple + ((left+x*stride) & 511)];
         const edge = Math.min((1199 - Math.abs(wx)) / 245, (899 - Math.abs(wy)) / 325);
         const alpha = edge >= 1 ? 255 : 255 * edge * edge * (3 - 2 * edge);
-        const ink = (alpha << 24) | colors[Math.max(0, Math.min(colors.length - 1, tone | 0))];
+        const ink = (alpha << 24) | colors[Math.max(0, Math.min(colors.length - 1, (tone * 4 - 1.5) | 0))];
         for (let row = from; row <= screen && row < height; row++) data[row * width + x] = ink;
       }
     }
     s.ctx.putImageData(s.pixels, 0, 0);
     s.version = state[38];
+    s.sun = state[39];
+    s.storm = state[34];
     s.seed = state[24];
     s.state = state;
+  }
+
+  // Follow Blood's four scour patches (column, row, radius, age). Sand
+  // lifts out of each hollow, skims the bed and settles on the new bank.
+  // Stable phases keep a paused or panned view of the gust identical.
+  const grains = Array.from({length:128}, (_, n) => ({
+    offset: n * .618034 % 1,
+    speed: (.72 + n * .391 % .53) / 30,
+    lane: .27 * (Math.sin(n * 1.84) + Math.cos(n * 4.13)),
+    lift: 3 + n * 7 % 12
+  }));
+  function drift(ctx, state, cx, cy, portrait) {
+    if (!state[35] || reduceMotion) return;
+    ctx.save();
+    ctx.fillStyle = '#ffe2a9';
+    for (let p = 6; p < 22; p += 4) {
+      const size = state[p+2], age = state[p+3];
+      if (!size || age <= 0) continue;
+      const t = age / (8 * size), radius = step * size;
+      const power = state[35] * Math.sin(t * Math.PI) ** 2;
+      const originX = (state[p] - 80) * step + t * radius * .42 * state[51];
+      const originY = (state[p+1] - 60) * step;
+      for (const g of grains) {
+        const u = (g.offset + p * .31 + state[26] * g.speed) % 1;
+        const arc = 4 * u * (1-u);
+        const x = originX + radius * state[51] * (u * 1.6 - .31 + g.lane * g.lane);
+        const y = originY + radius * g.lane + 6 * Math.sin(u * 5 + g.lift);
+        const z = height(state, x, y) + g.lift * arc;
+        const sx = Math.round(cx + (portrait ? x*.27 + y*.963 : x));
+        const sy = Math.round(cy + (portrait ? (-x*.963 + y*.27)*.66 : y*.5) - z);
+        ctx.globalAlpha = power * arc * .53;
+        ctx.fillRect(sx, sy, portrait ? 1 : 3, portrait ? 2 : 1);
+        ctx.globalAlpha = power * arc * .07;
+        ctx.fillRect(sx - 4, sy - 1, 9, 3);
+      }
+    }
+    ctx.restore();
   }
 
   function draw(ctx, state, cx, cy, portrait) {
@@ -192,7 +247,10 @@ const Terrain = (() => {
     const s = surface;
     const moved = !(s.left <= -cx && s.top <= -cy &&
       s.left + w * stride >= width - cx && s.top + h * stride >= height - cy);
-    const changed = s.version !== state[38] || s.seed !== state[24] || s.state !== state;
+    // Re-light a new starting time or storm setting even before the bed
+    // starts ticking. In battle each bed update includes the sun's motion.
+    const changed = s.version !== state[38] || s.seed !== state[24] || s.state !== state ||
+      s.storm !== state[34] || Math.abs(s.sun - state[39]) >= 1/360;
     if (changed) shade(state, portrait);
     if (moved) {
       s.left = Math.round(((width - w * stride) * .5 - cx) / stride) * stride;
@@ -200,6 +258,7 @@ const Terrain = (() => {
     }
     if (moved || changed) paint(s, state);
     ctx.drawImage(s.canvas, Math.round(cx + s.left), Math.round(cy + s.top), w * stride, h * stride);
+    drift(ctx, state, cx, cy, portrait);
   }
   return {height, pick, draw};
 })();
