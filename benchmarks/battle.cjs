@@ -12,6 +12,7 @@ async function battle(browser, url, map, speed) {
   try {
     await page.goto(url);
     await page.evaluate(() => document.fonts.ready);
+    if (process.argv[2] && !await page.locator('[data-map="' + map + '"]').count()) return null;
     const result = await page.evaluate(async ({map, speed}) => {
       const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
       document.querySelector('[data-map="' + map + '"]').click();
@@ -64,8 +65,9 @@ async function run() {
   const browser = await chromium.launch({executablePath:process.env.CHROME_PATH});
   try {
     const results = [];
-    for (const map of ['desert','winter','meadow']) {
-      results.push(await battle(browser,url,map,4));
+    for (const map of ['desert','winter','city','meadow']) {
+      const result = await battle(browser,url,map,4);
+      if (result) results.push(result);
     }
     console.table(results);
   } finally {

@@ -36,6 +36,7 @@ const slot = j => header+j*stride;
 const rate = 30;
 const maps = $('#maps'), fieldWeather = $('#weather');
 const isWinter=()=>$('#game').classList.contains('winter');
+const isCity=()=>$('#game').classList.contains('city');
 const dialogs = [maps,guide];
 const armyPanels = all('.army');
 const health = all('.side');
@@ -74,6 +75,7 @@ function deploy() {
   state[34]=Number($('#wind').getAttribute('aria-pressed')==='true');
   // Keep the starting relief stable while editing the roster.
   state[50]=137;
+  state[55]=Number(isCity());
   syncWorks();
   Scenery.prepare(state,isWinter());
   simulate(0);
@@ -105,6 +107,7 @@ function readShelter(a) {
 
 function previewShelters() {
   simulate(2);
+  if(state[55] && Ashwick.formUp()) simulate(2);
   for(const a of actors) readShelter(a);
 }
 
@@ -191,7 +194,9 @@ function step() {
     actor.moving=Math.abs(dx)+Math.abs(dy)>.14;
     actor.x=x; actor.y=y;
     rememberInjury(actor,tick);
+    // Between shots, infantry crouch behind the broken masonry.
     actor.cowering=actor.status===0 && (tick<state[actor.brain+1] ||
+      (state[i+14]===5 && !actor.moving && tick-state[i+8]>8 && state[i+6]>5 && kind!==12) ||
       (kind===19 && tick-state[actor.brain+3]<15));
     if (tick===state[i+9] && state[i+16]!==5) {
       hit=true;
@@ -381,6 +386,7 @@ function draw() {
   const fxTick=tick+(phase==='finished'?Math.floor((displayTime-endTime)*rate):0);
   const snow=isWinter();
   ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(state[55]) Streets.draw(ctx,cx,cy,portrait);
   if(snow) Front.snow(ctx,cx,cy,portrait);
   if(state[33]) Terrain.draw(ctx,state,cx,cy,portrait);
   Front.tracks(ctx,snow,portrait);
@@ -388,12 +394,13 @@ function draw() {
   const live=projectActors(width,height,fxTick);
   Ordnance.ground(ctx,fxTick);
   Cover.draw(ctx,state,screenAt,ghost?.type===3?null:ghost);
-  if(state[33] || snow) Scenery.draw(ctx,state,snow,portrait,fxTick,live);
+  if(state[33] || snow || state[55]) Scenery.draw(ctx,state,snow,portrait,fxTick,live);
   if(ghost?.type===3) drawMinePreview(ghost);
   if(state[36]) {
     // Leave the uniforms a little brighter than the ground in moonlight.
     ctx.fillStyle='rgba(3,10,35,'+state[36]*.59+')';
     ctx.fillRect(0,0,canvas.width,canvas.height);
+    if(state[55]) Scenery.lights(ctx);
   }
   drawAftermath(fxTick);
   const clock=reduceMotion?0:displayTime;

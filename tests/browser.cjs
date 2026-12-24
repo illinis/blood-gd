@@ -95,7 +95,34 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   await click('#reset');
   assert.ok(await page.evaluate(()=>actors.some(a=>a.side===0 && a.shelter)));
   await click('#reset');
+  // A ruined block is a ground position, even if a nearby roof overlaps
+  // it in projection. It must stay occupied when the camera rotates.
+  await chooseMap('city');
+  assert.equal(await page.locator('#map span').textContent(),'Ashwick');
+  assert.ok(await page.evaluate(()=>state[55]===1 && state[54]>60 && state[54]<=100));
+  assert.equal(await trenches(),0);
+  assert.equal(await page.locator('#wind').isVisible(),false);
+  const ruins = await page.evaluate(()=>{
+    for(let n=0;n<state[54];n++) {
+      const p=structuresAt+n*structureStride;
+      if(state[p]!==5 || state[p+1]>=0 || state[p+1]<-180 || Math.abs(state[p+2])>155) continue;
+      const [x,y]=screenAt(state[p+1],state[p+2]);
+      return [x*innerWidth/canvas.width,(y-5)*innerHeight/canvas.height];
+    }
+  });
+  await page.mouse.click(...await shooter());
+  await page.mouse.click(...ruins);
+  const inRuins = () => page.evaluate(()=>actors.some(a=>!a.side && a.kind===3 &&
+    custom[0].has(a.key) && state[a.i+14]===5 && !a.muzzle));
+  assert.ok(await inRuins());
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(()=>portrait);
+  assert.ok(await inRuins());
+  await page.setViewportSize({width:1366,height:768});
+  await page.waitForFunction(()=>!portrait);
+  await click('#reset');
   await chooseMap('desert');
+  assert.equal(await page.evaluate(()=>state[55]),0);
   assert.equal(await trenches(),0);
   assert.deepEqual(await page.evaluate(()=>[state[minesAt+2],state[minesAt+6]]),[1,2]);
   await click('#works');
@@ -116,6 +143,19 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
     await page.getByRole('button',{name:'500',exact:true}).click();
   }
   assert.deepEqual(await counts(),[500,500]);
+  // At maximum size every formation spans multiple blocks. Vehicles
+  // and overflow units must start on open ground, outside intact walls.
+  await chooseMap('city');
+  assert.ok(await page.evaluate(()=>{
+    const houses=[];
+    for(let n=0;n<state[54];n++) {
+      const p=structuresAt+n*structureStride;
+      if(state[p]===3) houses.push(p);
+    }
+    return houses.length>0 && actors.length===1000 && actors.every(a=>a.shelter ||
+      houses.every(p=>Math.hypot(a.x-state[p+1],a.y-state[p+2])>state[p+3]));
+  }));
+  await chooseMap('desert');
   await click('[aria-label="Edit Red Machines"]');
   assert.equal(await page.locator('.variant .add:disabled').count(),4);
   await click('#editor .close');

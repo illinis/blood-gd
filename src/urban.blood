@@ -1,0 +1,101 @@
+namespace skirmish
+
+// Index intact buildings by ground sector, independent of the moving
+// troops. The index is a snapshot: a wall hit by a salvo disappears for
+// every shooter together on the next tick.
+priv fn city_blocks(s: [f32], mut blocks: [u32]) {
+    for n in 0..s[54].to_u64() {
+        let p = structure(n)
+        if s[p] != 3.0 || s[p + 5] <= 0.0 { continue }
+        let cell = sector(s[p + 1], s[p + 2])
+        blocks[364 + n] = blocks[cell]
+        blocks[cell] = (n + 1).to_u32()
+    }
+}
+
+// A ray may leave or enter the building at either endpoint. A third
+// building in the lane interrupts direct fire. Rubble never seals a street.
+priv fn screened(s: [f32], blocks: [u32], i: u64, target: u64) -> bool {
+    let x = s[i]
+    let y = s[i + 1]
+    let tx = s[target]
+    let ty = s[target + 1]
+    let dx = tx - x
+    let dy = ty - y
+    let length = dx * dx + dy * dy
+    let left = sector_column(std.f32.min(x, tx) - 44.0f32)
+    let right = sector_column(std.f32.max(x, tx) + 44.0f32)
+    let top = sector_row(std.f32.min(y, ty) - 44.0f32) / 26
+    let bottom = sector_row(std.f32.max(y, ty) + 44.0f32) / 26
+    for row in top..bottom+1 {
+        let base = row * 26
+        for col in left..right+1 {
+            let link = blocks[base + col]
+            while link != 0 {
+                let n = link.to_u64() - 1
+                link = blocks[364 + n]
+                let p = structure(n)
+                let u = s[p + 1] - x
+                let v = s[p + 2] - y
+                let r2 = s[p + 3] * s[p + 3]
+                let dot = u * dx + v * dy
+                if dot <= 0.0 || dot >= length { continue }
+                if u * u + v * v <= r2 || (u - dx) * (u - dx) + (v - dy) * (v - dy) <= r2 { continue }
+                let cross = u * dy - v * dx
+                if cross * cross < r2 * length { return true }
+            }
+        }
+    }
+    false
+}
+
+// In the last few steps before an intact wall, turn the inward part of
+// the stride along the facade. A free garrison, a soldier leaving a house,
+// or an enemy inside it can be approached directly. The gaps between
+// neighboring footprints form the side streets and passages.
+priv fn street_step(s: [f32], blocks: [u32], j: u64, mut motion: [f32]) {
+    let vx = motion[2 * j]
+    let vy = motion[2 * j + 1]
+    if vx == 0.0 && vy == 0.0 { return }
+    let i = slot(j)
+    let x = s[i]
+    let y = s[i + 1]
+    let cell = sector(x, y)
+    for row in 0..3u64 {
+        let left = cell - 27 + row * 26
+        for col in left..left+3 {
+            let link = blocks[col]
+            while link != 0 {
+                let n = link.to_u64() - 1
+                link = blocks[364 + n]
+                let p = structure(n)
+                let u = x - s[p + 1]
+                let v = y - s[p + 2]
+                let r = s[p + 3]
+                let d2 = u * u + v * v
+                if d2 > (r + 3.0f32) * (r + 3.0f32) || d2 < r * r { continue }
+                let dot = u * vx + v * vy
+                if dot >= 0.0 { continue }
+                if s[p + 9] != 0.0 && s[p + 9] != s[i + 4] + 1.0f32 { continue }
+                if s[i + 16] != 2.0 && usable(s[i + 5].to_u64(), true) && admits(s, p, s[i + 4]) { continue }
+                // Use the target to pick a side consistently even if a
+                // nearby ally momentarily pushes in the other direction.
+                let side = u * vy - v * vx
+                if s[i + 7] >= 0.0 && s[i + 16] == 0.0 {
+                    let k = slot(s[i + 7].to_u64())
+                    side = u * (s[k + 1] - y) - v * (s[k] - x)
+                }
+                // A narrow gap against the map boundary is a dead end.
+                // Commit to the inside route for the whole wall, not just
+                // for the last step when the soldier meets the edge.
+                if std.f32.abs(s[p + 1]) + r + 5.0f32 >= 915.0 { side = s[p + 1] * v }
+                if std.f32.abs(s[p + 2]) + r + 5.0f32 >= 429.0 { side = -s[p + 2] * u }
+                let pace = std.f32.sqrt((vx * vx + vy * vy) / d2)
+                let turn = if side >= 0.0 { pace } else { -pace }
+                motion[2 * j] = -v * turn
+                motion[2 * j + 1] = u * turn
+                return
+            }
+        }
+    }
+}

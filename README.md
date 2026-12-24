@@ -4,10 +4,10 @@ Open [index.html](index.html) in a modern browser. The compiled Blood simulation
 
 ## Set up a battle
 
-1. **Choose the battlefield** under the clock. Dustfall Desert opens with a severe sandstorm. Use the wind button to calm the weather. Frostline has a snow-covered supply depot and two prepared trench lines. Choose Test Ground for an open meadow.
+1. **Choose the battlefield** under the clock. Dustfall Desert opens with a severe sandstorm. Use the wind button to calm the weather. Frostline has a snow-covered supply depot and two prepared trench lines. Choose Ashwick for house-to-house fighting or Test Ground for an open meadow.
 2. **Build each army.** Click the number next to Blue Army or Red Army to scale its current mix to 50, 100, 250 or 500 troops and reapply its formation. Open a troop card to type an exact count for each type. The ± buttons adjust by one, or by ten with Shift. Each army needs 1–500 troops, in any combination.
 3. **Choose each side’s formation** from the Ranks menu. Ranks forms an isometric block, Line spreads the front, Wedge leads with a spearhead, and Column forms a narrow advance. Applying a formation replaces only that side’s manual placements.
-4. **Fine-tune positions** by dragging troops on your half of the battlefield. Shift-drag moves all units of that type. Drag a flag to move the entire army. On a touchscreen you can tap a unit, flag or the move icon beside a unit type, then tap the destination. Select one foot soldier to highlight available buildings and trees with gold corners.
+4. **Fine-tune positions** by dragging troops on your half of the battlefield. Shift-drag moves all units of that type. Drag a flag to move the entire army. On a touchscreen you can tap a unit, flag or the move icon beside a unit type, then tap the destination. Select one foot soldier to highlight available buildings, trees and ruins with gold corners.
 5. **Open Fieldworks** to place up to six trenches or sandbag walls and twelve mines on each half. Both armies can use cover. Each mine belongs to the army on its half of the field. Tap to lay multiple mines, then tap Fieldworks or press Escape to finish. Reopen the menu to undo or clear placements. Each map remembers its own fieldworks until reset or reload.
 6. **Start Battle** to let both armies fight automatically. The deployment controls disappear. The counters include everyone still alive, even wounded or panicked troops. The battle ends when one side reaches zero. Both sides reaching zero in the same tick is a draw.
 
@@ -19,13 +19,20 @@ Scroll, pinch or use **+** and **−** to zoom. Drag open ground or hold **WASD*
 
 Choose **Inspect battlefield** after the fight to examine the ground. Bodies, blood trails, debris, wrecks and blast marks stay where they fell until a reset or rematch. Blood darkens as it dries. A rematch restores the original deployment and rearms placed mines.
 
-### Buildings and trees
+### Street fighting in Ashwick
 
-On Dustfall and Frostline, drop a rifleman onto a roof or tree canopy during deployment. In battle, troops also look for nearby firing positions on their own. Panicked soldiers can shelter on the way back to their lines.
+Ashwick starts with 66 intact buildings and 20 ruined lots. Broad avenues and tram lines divide the blocks. Narrow alleys cut between the houses. Each house has four firing positions. Drop riflemen onto a roof to watch an intersection, or place guards in the rubble beside it. Troops that cannot enter a building form up in the nearby streets.
+
+Ranged troops move from house to house, pausing to check the next street. They hold a window while they have a clear shot. Intervening buildings block direct fire, so troops move up through side streets or take another position. Mortar crews can fire over the roofs.
+
+### Buildings, trees and rubble
+
+On Ashwick, Dustfall and Frostline, troops look for nearby firing positions on their own. Panicked soldiers can shelter on the way back to their lines.
 
 - **Windows.** Riflemen, bowmen, crossbows, mages, generals and medics can enter. A pennant marks the occupying army. Each defender gets a separate window. Click one during combat to follow the occupant. Walls reduce incoming ranged damage by 76% and blast damage by 78%.
 - **Trees.** Two foot soldiers can share a tree. Guards, torchbearers and mortar crews can use trees too. Shooters shift around the trunk as the enemy moves. A tree reduces ranged damage by 40% and blast damage by 28%.
-- **Destruction.** Tank hits and mortar impacts splinter trunks and crack walls. Watch for a health bar after a hit. A fallen tree or collapsed roof exposes its occupants for the rest of the battle. Reset or rematch restores the map. Scenery beyond the playable area stays in the background.
+- **Destruction.** Tank hits and mortar impacts splinter trunks and crack walls. Watch for a health bar after a hit. Fallen trees leave exposed stumps. Collapsed buildings open up new lines of fire and leave rubble. Reset or rematch restores the map. Scenery beyond the playable area stays in the background.
+- **Rubble.** Foot soldiers, including guards, torchbearers and mortar crews, can take cover in existing ruins or move into a newly collapsed house. Rubble reduces ranged damage by 50% and blast damage by 42%.
 - **Blast motion.** Mortars and mines can knock foot soldiers off their feet and throw earlier casualties again. The force falls off with distance and cover. An intact building prevents displacement. Fallen bodies settle at their new positions while the original blood stains remain.
 
 ### Support
@@ -39,7 +46,9 @@ Each default army fields one general, two mortar crews and two field medics. Ope
 
 ## Battlefield conditions
 
-- **Shifting sand.** All three battlefields span 1,830 by 858 ground units. The desert grid updates ten times per second. The storm scours new hollows every 0.8 seconds and deposits sand in ridges. High dunes and hollows slow movement. Deep pits and collapsing slip faces can bury soldiers from either army. Turning off the storm stops lethal erosion and leaves a gentle drift.
+All four battlefields span 1,830 by 858 ground units.
+
+- **Shifting sand.** The desert grid updates ten times per second. The storm scours new hollows every 0.8 seconds and deposits sand in ridges. High dunes and hollows slow movement. Deep pits and collapsing slip faces can bury soldiers from either army. Turning off the storm stops lethal erosion and leaves a gentle drift.
 - **Snow and trenches.** Frostline opens with five connected sections of trench on each side. Clear them in Fieldworks or press Reset in setup to restore the original lines. Snowfall leaves sight and aim unchanged. Wheel tracks and old craters are scenery.
 - **Sight and aim.** The readouts show sight relative to clear daylight and the base chance to land a ranged hit. Storms and darkness reduce both sight and accuracy. At 1x speed, each 36-second cycle has 18 seconds of daylight and 18 seconds of night including twilight. Battles start at 06:00.
 - **Cover.** Trenches cut ranged damage by 58% and sand damage by 80%. Sandbags cut these by 42% and 45%. Ranged units hold their ground in cover for up to eight seconds before advancing if the enemy stays out of reach.
@@ -84,7 +93,7 @@ On Windows the build also detects a local compiler in `.tools/bin` and [WASI SDK
 
 The optional desktop and touch test uses Playwright and Chromium. With `playwright` available to Node, run `node --test tests/browser.cjs`. Set `CHROME_PATH` to use a local Chrome executable in place of Playwright’s Chromium.
 
-Run `node benchmarks/battle.cjs` with the same browser setup to measure all three maps at 1366 × 768. Each battle starts with two identical 500-troop rosters and a fixed seed, then runs for 1,200 ticks at 4× speed. The table shows average frames per second, the 95th percentile frame interval, the number of frames over 50 ms and simulation ticks per second (120 at full speed). Pass a previous checkout as the first argument to compare builds on the same machine. Keep the browser and system load consistent between runs.
+Run `node benchmarks/battle.cjs` with the same browser setup to measure all four maps at 1366 × 768. Each battle starts with two identical 500-troop rosters and a fixed seed, then runs for 1,200 ticks at 4× speed. The table shows average frames per second, the 95th percentile frame interval, the number of frames over 50 ms and simulation ticks per second (120 at full speed). Pass a previous checkout as the first argument to compare builds on the same machine. The benchmark skips maps missing from that checkout. Keep the browser and system load consistent between runs.
 
 ## How it works
 
@@ -92,8 +101,9 @@ Run `node benchmarks/battle.cjs` with the same browser setup to measure all thre
 - [desert.blood](src/desert.blood) transports sand on a 161 by 121 grid, conserves displaced material, and sets sight distance and the time of day. [morale.blood](src/morale.blood) handles burial, limb injuries, panic, retreat and bleeding.
 - [command.blood](src/command.blood) distributes torches and selects orders. [ordnance.blood](src/ordnance.blood) resolves timed shell impacts, mines, blast damage and displacement. [ordnance.js](ordnance.js) draws their flight, smoke, flashes and scorch marks.
 - [shelter.blood](src/shelter.blood) assigns windows, reserves nearby cover and resolves damage to buildings and trees. Deployment previews and battle ticks use the same occupancy rules.
+- [urban.blood](src/urban.blood) checks firing lanes and steers troops around intact walls. [ashwick.js](ashwick.js) lays out the city blocks and [streets.js](streets.js) paints the roads and alleys on the same grid.
 - [terrain.js](terrain.js) shades the same grid that troops move across. [cover.js](cover.js) draws fortifications, [battlefield.js](battlefield.js) handles placement and time of day, and [aftermath.js](aftermath.js) keeps fallen troops and blood anchored to the shifting ground.
-- [front.js](front.js) draws snow, rutted roads, shell holes and vehicle tracks. [scenery.js](scenery.js) draws the outposts and trees. The desert and winter thumbnails are screenshots of these in-game maps.
+- [front.js](front.js) draws snow, rutted roads, shell holes and vehicle tracks. [scenery.js](scenery.js) draws buildings, trees, rubble and defenders in windows. The desert, winter and city thumbnails are screenshots of the in-game maps.
 - [build.mjs](build.mjs) compiles the exported Blood function to WebAssembly and embeds the bytes in a classic script for offline loading.
 - [game.js](game.js) runs the clock, controls and combat effects. [camera.js](camera.js) controls zoom, pan and tracking. [deployment.js](deployment.js) writes player positions into Blood’s shared memory before the first tick.
 - [lighting.js](lighting.js) casts long shadows in low sunlight, projects flickering pools of light onto local dune slopes, shades voxel faces and casts silhouettes away from the strongest nearby torch.

@@ -34,7 +34,7 @@ function updateSky() {
   if($('#day').textContent!==dayLabel) $('#day').textContent=dayLabel;
   $('#clock').classList.toggle('night',night>.45);
   if(phase==='setup' || phase==='paused') {
-    $('#climate').textContent=state[35]?'Sandstorm':isWinter()?'Snowfall':night>.45?'Nightfall':'Clear skies';
+    $('#climate').textContent=state[35]?'Sandstorm':isWinter()?'Snowfall':isCity()?'Street fighting':night>.45?'Nightfall':'Clear skies';
     $('#visibility').textContent='Sight '+Math.round(100*state[37]/235)+'%';
     $('#accuracy').textContent='Aim '+Math.round(100-52*state[35]-12*night)+'%';
   }
@@ -48,7 +48,7 @@ function updateSky() {
 
 // The two prepared lines use the same editable cover as a hand-dug trench.
 // Keep these separate so switching environments retains the user's defenses.
-const fieldworks={desert:[],meadow:[],winter:trenchLines()};
+const fieldworks={desert:[],meadow:[],winter:trenchLines(),city:[]};
 let works=fieldworks.desert;
 function selectWorks(map) {
   works=fieldworks[map];

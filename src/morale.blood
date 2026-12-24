@@ -22,7 +22,7 @@ priv fn exposure(mut s: [f32], i: u64) {
     let y = s[i + 1]
     let h = ground(s, x, y)
     let id = s[post((i - 100) / 24)]
-    let cover = if id > 0.0 { s[structure(id.to_u64() - 1)] } else { shelter(s, x, y) }
+    let cover = if id > 0.0 { cover_type(s, structure(id.to_u64() - 1)) } else { shelter(s, x, y) }
     s[i + 14] = cover
     let rising = std.f32.max(0.0f32, h - s[i + 19])
     s[i + 19] = h
@@ -31,7 +31,7 @@ priv fn exposure(mut s: [f32], i: u64) {
         let hollow = std.f32.max(0.0f32, -h - 5.0f32) * 0.11f32
         let slide = if s[26] > 3.0 && h > 15.0 { rising * 0.045f32 } else { 0.0f32 }
         let protection = if cover == 1.0 { 0.2f32 } else if cover == 2.0 { 0.55f32 }
-            else if cover == 3.0 { 0.1f32 } else { 1.0f32 }
+            else if cover == 3.0 { 0.1f32 } else if cover == 5.0 { 0.65f32 } else { 1.0f32 }
         s[i + 18] = (hollow + slide) * s[35] * protection
     }
 }
@@ -54,7 +54,7 @@ priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32], heads: [u32], l
         let nearest = 130.0f32 * 130.0f32
         for n in 0..s[54].to_u64() {
             let p = structure(n)
-            if !usable(s[i + 5].to_u64(), s[p] == 3.0) || !admits(s, p, s[i + 4]) { continue }
+            if !usable(s[i + 5].to_u64(), cover_type(s, p) == 3.0) || !admits(s, p, s[i + 4]) { continue }
             let vx = s[p + 1] - x
             let vy = s[p + 2] - y
             let d = vx * vx + vy * vy

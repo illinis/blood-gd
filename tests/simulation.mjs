@@ -8,6 +8,7 @@ const works = 24100, mine = 24136, sand = 24576, shell = 63538, brain = 67538;
 const structuresAt = 73538, shelterAt = 74538, impulseAt = 78538;
 const house = (x, y) => [3, x, y, 34, 3];
 const tree = (x, y) => [4, x, y, 19, 2];
+const rubble = (x, y) => [5, x, y, 34, 3];
 const blueSlot = header, redSlot = header + stride; // One-on-one scenarios.
 const kinds = 20, hz = 30;
 const sum = counts => counts.reduce((a, b) => a + b, 0);
@@ -20,7 +21,8 @@ const platoon = (...types) => {
   return result;
 };
 
-function deploy(blue, red, seed = 1, formations = [0, 0], {desert = false, storm = false, structures = []} = {}) {
+function deploy(blue, red, seed = 1, formations = [0, 0], field = {}) {
+  const {desert = false, storm = false, city = false, structures = []} = field;
   const api = new WebAssembly.Instance(module, {}).exports;
   api.__wasm_call_ctors?.();
   const ptr = api.blood_alloc(capacity * Float32Array.BYTES_PER_ELEMENT, 16) >>> 0;
@@ -31,6 +33,7 @@ function deploy(blue, red, seed = 1, formations = [0, 0], {desert = false, storm
   state[33] = Number(desert);
   state[34] = Number(storm);
   state[54] = structures.length;
+  state[55] = Number(city);
   structures.forEach((record, i) => state.set(record, structuresAt + 10 * i));
   assert.equal(api.battle(ptr, capacity, 0), 0);
   assert.equal(state[25], sum(blue) + sum(red));
@@ -66,8 +69,8 @@ function inspect(state) {
   return living;
 }
 
-function fight(blue, red, seed, formations, weather) {
-  const { state, step } = deploy(blue, red, seed, formations, weather);
+function fight(blue, red, seed, formations, field) {
+  const { state, step } = deploy(blue, red, seed, formations, field);
   for (let tick = 1; tick <= 180 * hz; tick++) {
     const result = step();
     if (!result && tick % hz !== 0) continue;
@@ -350,7 +353,7 @@ test('riflemen detour to nearby cover and do not wait forever in distant buildin
   fight(platoon(3),platoon(3),42,[0,0],{structures:[house(-315,0),house(315,0)]});
 });
 
-test('tank fire breaks buildings and trees, exposing survivors until a rematch', () => {
+test('tank fire releases occupants, leaving usable rubble only where buildings stood', () => {
   for (const cover of [house,tree]) {
     const {state:s,step,reset} = deploy(platoon(8),platoon(17),1,[0,0],{structures:[cover(40,0)]});
     const hp=structuresAt+5, destroyed=structuresAt+7, initial=s[hp];
@@ -364,12 +367,118 @@ test('tank fire breaks buildings and trees, exposing survivors until a rematch',
     }
     assert.equal(s[hp],0);
     assert.equal(s[destroyed],s[26]);
-    assert.equal(step(),0);
     assert.equal(s[redSlot+14],0);
     assert.equal(s[shelterAt+4],0);
+    assert.equal(step(),0);
+    assert.equal(s[redSlot+14],cover===house?5:0);
+    assert.equal(s[shelterAt+4],cover===house?1:0);
     assert.equal(reset(),0);
     assert.equal(s[hp],initial);
     assert.equal(s[destroyed],0);
+  }
+});
+
+test('starting ruins shelter foot troops, exclude armor and stay ruined after reset', () => {
+  const {state:s,preview,reset}=deploy(platoon(0,8,12,18),platoon(3),1,[0,0],
+    {city:true,structures:[rubble(-100,0)]});
+  for(let j=0;j<4;j++) s.set([-100,0],header+j*stride);
+  assert.equal(preview(),0);
+  assert.equal(s[structuresAt+5],0);
+  assert.equal(s[structuresAt+8],3);
+  for(let j=0;j<4;j++) {
+    const i=header+j*stride;
+    assert.equal(s[i+14],s[i+5]===8?0:5);
+  }
+  assert.equal(reset(),0);
+  assert.equal(s[structuresAt],5);
+  assert.equal(s[structuresAt+5],0);
+  assert.equal(s[structuresAt+8],0);
+});
+
+test('rubble absorbs some rifle and blast damage while intact walls absorb more', () => {
+  function remaining(cover,blast) {
+    const {state:s,step}=deploy(platoon(3),platoon(17),1,[0,0],
+      {city:true,structures:cover?[cover(60,0)]:[]});
+    s.set([-60,0],blueSlot);
+    s.set([60,0],redSlot);
+    // Keep the mine off center so even the unprotected target survives.
+    if(blast) s.set([77,0,1,0],mine);
+    else s[blueSlot+6]=0;
+    assert.equal(step(),0);
+    assert.equal(s[blast?57:44],1);
+    return s[redSlot+2];
+  }
+  for(const blast of [false,true]) {
+    const exposed=remaining(null,blast), partial=remaining(rubble,blast), sheltered=remaining(house,blast);
+    assert.ok(exposed<partial && partial<sheltered);
+  }
+});
+
+test('Ashwick walls block rifle shots but mortars can fire over them', () => {
+  function opening(kind,cover) {
+    const battle=deploy(platoon(kind),platoon(3),13,[0,0],{city:true,structures:[cover(0,0)]});
+    const s=battle.state;
+    s.set([-68,0],blueSlot);
+    s.set([68,0],redSlot);
+    s[blueSlot+6]=s[redSlot+6]=0;
+    battle.step();
+    return battle;
+  }
+  const {state:s,step}=opening(3,house);
+  assert.equal(s[44],0);
+  assert.equal(s[blueSlot+2],s[blueSlot+3]);
+  assert.equal(s[redSlot+2],s[redSlot+3]);
+  for(let n=0;n<10*hz && !s[44];n++) step();
+  const moved=(i,x)=>Math.hypot(s[i]-x,s[i+1])>1;
+  assert.ok(moved(blueSlot,-68) || moved(redSlot,68));
+  assert.ok(s[44]>0,'The riflemen should find a firing position');
+  assert.equal(opening(3,rubble).state[44],2);
+  assert.equal(opening(18,house).state[56],1);
+});
+
+test('Ashwick riflemen move between houses and seek nearby ruins on the advance', () => {
+  for(const next of [house,rubble]) {
+    // Walking directly towards the enemy would miss the second position.
+    const {state:s,step}=deploy(platoon(3),platoon(0),7,[0,0],
+      {city:true,structures:[house(-420,0),next(-325,40)]});
+    s.set([-420,0],blueSlot);
+    s.set([420,0],redSlot);
+    assert.equal(step(),0);
+    assert.equal(s[shelterAt],1);
+    for(let n=0;n<20*hz && s[shelterAt]!==2;n++) assert.equal(step(),0);
+    assert.equal(s[shelterAt],2);
+    assert.equal(s[blueSlot+14],next===house?3:5);
+    assert.equal(s[structuresAt+8],0);
+  }
+});
+
+test('opposing urban platoons fight to a decision among rows of houses and rubble', () => {
+  const structures=[];
+  for(const x of [-225,-125,-25,75,175,275]) {
+    structures.push(house(x,-95),x===75?rubble(x,0):house(x,0),house(x,95));
+  }
+  for(const troops of [platoon(3,3,3,3),mixed]) {
+    fight(troops,troops,912,[0,1],{city:true,structures});
+  }
+});
+
+test('melee troops take the open side of houses that meet the map boundary', () => {
+  for(const [x,y] of [[0,400],[0,-400],[890,0],[-890,0]]) {
+    const block=house(x,y);
+    const {state:s,step}=deploy(platoon(0),platoon(0),172,[0,0],{city:true,structures:[block]});
+    // Both guards start on a line running through the closed side.
+    const start=along=>x?[Math.sign(x)*910,along]:[along,Math.sign(y)*420];
+    s.set(start(-200),blueSlot);
+    s.set(start(200),redSlot);
+    let result=0;
+    for(let n=0;n<30*hz && !result;n++) {
+      result=step();
+      for(const i of [blueSlot,redSlot]) {
+        assert.ok(Math.hypot(s[i]-x,s[i+1]-y)>=block[3],'Guards walked through a wall');
+      }
+    }
+    assert.ok(result,'The opposing guards got stuck behind a house');
+    inspect(s);
   }
 });
 

@@ -1,6 +1,6 @@
 namespace skirmish
 
-// 100 map objects: type (3 wall, 4 trunk), x, y, footprint radius,
+// 100 map objects: type (3 building, 4 tree, 5 ruins), x, y, footprint radius,
 // capacity, health, last impact, collapse tick, occupancy and team + 1.
 // Each soldier keeps a one-based object ID, a window number and a route.
 priv fn structure(n: u64) -> u64 { 73538 + n * 10 }
@@ -17,14 +17,21 @@ priv fn usable(kind: u64, building: bool) -> bool {
 priv fn reset_structures(mut s: [f32]) {
     for n in 0..s[54].to_u64() {
         let p = structure(n)
-        s[p + 5] = if s[p] == 3.0 { 90.0f32 } else { 32.0f32 }
+        s[p + 5] = if s[p] == 3.0 { 90.0f32 } else if s[p] == 4.0 { 32.0f32 } else { 0.0f32 }
         for k in 6..10u64 { s[p + k] = 0.0 }
     }
     for k in 74538..82538u64 { s[k] = 0.0 }
 }
 
+// Keep the map record intact so a rematch restores a fallen building,
+// while a plot that started as rubble will always be rubble.
+priv fn cover_type(s: [f32], p: u64) -> f32 {
+    if s[p + 5] > 0.0 { return s[p] }
+    if s[p] == 4.0 { 0.0f32 } else { 5.0f32 }
+}
+
 priv fn admits(s: [f32], p: u64, team: f32) -> bool {
-    s[p + 5] > 0.0 && s[p + 8] < s[p + 4] && (s[p + 9] == 0.0 || s[p + 9] == team + 1.0f32)
+    cover_type(s, p) != 0.0 && s[p + 8] < s[p + 4] && (s[p + 9] == 0.0 || s[p + 9] == team + 1.0f32)
 }
 
 // Rebuild occupancy from a single snapshot. Incumbents keep their windows
@@ -54,7 +61,8 @@ priv fn occupy(mut s: [f32]) {
                 let dx = s[i] - s[p + 1]
                 let dy = s[i + 1] - s[p + 2]
                 if dx * dx + dy * dy > s[p + 3] * s[p + 3] { continue }
-                if !usable(kind, s[p] == 3.0) || !admits(s, p, s[i + 4]) { continue }
+                let cover = cover_type(s, p)
+                if !usable(kind, cover == 3.0) || !admits(s, p, s[i + 4]) { continue }
                 let window = if pass == 0 { s[h + 1].to_u32() } else { 0u32 }
                 while (seats[n] & (1u32 << window)) != 0 { window += 1 }
                 seats[n] = seats[n] | (1u32 << window)
@@ -62,7 +70,8 @@ priv fn occupy(mut s: [f32]) {
                 s[h + 1] = window.to_f32()
                 s[p + 8] += 1.0
                 s[p + 9] = s[i + 4] + 1.0f32
-                s[i + 14] = s[p]
+                if pass == 1 { s[h + 3] = s[26] }
+                s[i + 14] = cover
                 break
             }
         }
@@ -71,36 +80,45 @@ priv fn occupy(mut s: [f32]) {
 
 // Reserve at most one approaching soldier for each free place. Reconsider
 // the route each tick: a moving target or lost roof may change the choice.
-priv fn approach_cover(mut s: [f32], j: u64, target: u64, reach: f32, mut routes: [u32]) -> bool {
+priv fn approach_cover(mut s: [f32], j: u64, target: u64, reach: f32, closing: bool, mut routes: [u32]) -> bool {
     let i = slot(j)
     let h = post(j)
     let kind = s[i + 5].to_u64()
-    if s[54] == 0.0 || s[h] != 0.0 || reach <= 40.0 || !infantry(kind) { return false }
+    let city = s[55] == 1.0
+    if s[54] == 0.0 || (s[h] != 0.0 && !city) || reach <= 40.0 || !infantry(kind) { return false }
     let x = s[i]
     let y = s[i + 1]
     let fx = s[target] - x
     let fy = s[target + 1] - y
     let range = std.f32.sqrt(fx * fx + fy * fy)
     if range < 42.0 { return false }
-    let best = 20000.0f32
+    let best = 50000.0f32
+    let radius2 = if city && closing { 33856.0f32 } else { 11664.0f32 }
     let choice = 0u64
     for n in 0..s[54].to_u64() {
         let p = structure(n)
         let dx = s[p + 1] - x
         let dy = s[p + 2] - y
         let d2 = dx * dx + dy * dy
-        if d2 > 11664.0 || !admits(s, p, s[i + 4]) { continue }
+        if d2 > radius2 || s[h] == (n + 1).to_f32() || !admits(s, p, s[i + 4]) { continue }
         if routes[n].to_f32() + s[p + 8] >= s[p + 4] { continue }
-        let building = s[p] == 3.0
+        let building = cover_type(s, p) == 3.0
         if !usable(kind, building) { continue }
         // Don't abandon a prepared trench for a tree or detour away
         // from contact. After the opening, insist on a viable firing lane.
-        if s[i + 14] > 0.0 && !building { continue }
+        if !city && s[i + 14] > 0.0 && !building { continue }
         if dx * fx + dy * fy < -16.0f32 * range { continue }
         let ux = fx - dx
         let uy = fy - dy
-        if (s[26] > 240.0 || range <= reach) && ux * ux + uy * uy > reach * reach { continue }
+        let remaining = ux * ux + uy * uy
         let score = d2 * if building { 0.65f32 } else { 1.0f32 }
+        if city && closing {
+            // Make progress towards the contact. Stepping back into the
+            // previous building would leave two distant squads stuck.
+            if remaining > (range - 15.0f32) * (range - 15.0f32) { continue }
+            let lateral = (dx * fy - dy * fx) / range
+            score += lateral * lateral
+        } else if (s[26] > 240.0 || range <= reach) && remaining > reach * reach { continue }
         if s[h + 2] == (n + 1).to_f32() { score *= 0.6 }
         if score < best {
             best = score
@@ -136,7 +154,7 @@ priv fn leave_cover(mut s: [f32], j: u64) {
     if s[h] == 0.0 { return }
     let i = slot(j)
     let p = structure(s[h].to_u64() - 1)
-    if s[p + 5] > 0.0 && s[i + 2] > 0.0 && s[i + 16] != 2.0 && !in_flight(s, j) { return }
+    if s[p + 7] != s[26] && s[i + 2] > 0.0 && s[i + 16] != 2.0 && !in_flight(s, j) { return }
     s[p + 8] -= 1.0
     if s[p + 8] == 0.0 { s[p + 9] = 0.0 }
     s[h] = 0.0

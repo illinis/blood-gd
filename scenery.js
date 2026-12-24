@@ -13,6 +13,10 @@ const Scenery = (() => {
     const add = (kind,x,y,variant=0,smoke=0) => {
       items.push({kind,x,y,variant,smoke,id:[winter,kind,variant].join('/'),p:0});
     };
+    if(isCity()) {
+      Ashwick.populate(add);
+      return items;
+    }
     const grove = (x,y,trees) => trees.forEach(([dx,dy],i) => {
       add(winter ? i%3===1?'bare':'fir' : 'date',x+dx,y+dy,i%4);
     });
@@ -88,7 +92,18 @@ const Scenery = (() => {
     return items;
   }
 
-  function dimensions(kind,variant) {
+  // Brick, plaster, iron and slate palettes share the same three faces:
+  // sunlit coping, shop front and shaded return.
+  const masonry=[
+    ['#c7a288','#99634c','#613d33'], ['#d9c7a8','#b69976','#74604f'],
+    ['#ad9b83','#766354','#493e38'], ['#d2c3a2','#a89a84','#6a6054'],
+    ['#b48267','#894a36','#56382f'], ['#cfc5ab','#a69d84','#635c53'],
+    ['#959889','#697772','#49524c'], ['#c09177','#9d5941','#633930']
+  ];
+  const heights=[42,38,44,31,29,46,32,39], peaks=[13,14,0,11,10,0,12,16];
+  const cityPlot=kind=>kind==='block' || kind==='ruins';
+  function dimensions(kind,variant,portrait=false) {
+    if(cityPlot(kind)) return portrait?[62,78,heights[variant]]:[78,62,heights[variant]];
     if(kind==='house') return variant?[64,51,38]:[82,60,29];
     if(kind==='hall') return [111,55,34];
     if(kind==='shed') return [69,41,24];
@@ -97,34 +112,48 @@ const Scenery = (() => {
 
   function prepare(state,winter) {
     active.length=0;
-    items=winter || state[33]?layout(winter):[];
+    items=winter || state[33] || isCity()?layout(winter):[];
     state.fill(0,structuresAt,structuresAt+100*structureStride);
     for(const obj of items) {
       const {kind,variant,x,y}=obj;
       if(Math.abs(x)>fieldX || Math.abs(y)>fieldY) continue;
-      const size=dimensions(kind,variant);
-      if(!size && !['fir','bare','date'].includes(kind)) continue;
+      const size=dimensions(kind,variant), rubble=kind==='ruins' || kind==='rubble';
+      if(!size && !rubble && !['fir','bare','date'].includes(kind)) continue;
+      if(active.length>=100) throw new Error('Battlefield has more than 100 cover positions');
       obj.p=structuresAt+active.length*structureStride;
       obj.occupants=[];
-      const radius=size ? (kind==='hall'?42:34) : 19;
-      const capacity=size ? Math.min(4,Math.floor(size[0]/18)) : 2;
-      state.set([size?3:4,x,y,radius,capacity],obj.p);
+      const radius=kind==='block'?38:kind==='hall'?42:kind==='rubble'?28:size?34:19;
+      const capacity=rubble?3:size?Math.min(4,Math.floor(size[0]/18)):2;
+      state.set([rubble?5:size?3:4,x,y,radius,capacity],obj.p);
       active.push(obj);
     }
     state[54]=active.length;
   }
 
   function eligible(kind,type) {
-    return [1,3,4,6,9,17,19].includes(kind) || (type===4 && [0,12,18].includes(kind));
+    return [1,3,4,6,9,17,19].includes(kind) || ((type===4 || type===5) && [0,12,18].includes(kind));
+  }
+
+  // Portrait rotates the camera past the street corner. The long and
+  // short faces swap so the foundation stays on its original city lot.
+  function angle(kind,portrait) {
+    if(cityPlot(kind)) return portrait ? .963*Math.sqrt(.75)-.27*.5 : Math.sqrt(.75);
+    return portrait ? .73 : .86;
   }
 
   // Match the same front plane used in facade(). A hall leaves its two
   // outermost windows empty. Portrait mode changes the wall's projection.
   function windowCenter(obj,n,portrait) {
-    const [w,d]=dimensions(obj.kind,obj.variant);
+    const [w,d]=dimensions(obj.kind,obj.variant,portrait);
+    const c=angle(obj.kind,portrait),s=Math.sqrt(1-c*c);
+    if(obj.kind==='block') {
+      // Two apertures on each wall. The street door is in the middle.
+      const u=n<2 ? w*(n? .28 : -.28) : w*.5;
+      const v=n<2 ? d*.5 : d*(n===2 ? .28 : -.28);
+      return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-14)];
+    }
     const count=Math.floor(w/18);
     const u=w*((n+(count>4?1:0)+.5)/count-.5),v=d/2;
-    const c=portrait ? .73 : .86, s=Math.sqrt(1-c*c);
     return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-14)];
   }
 
@@ -137,15 +166,28 @@ const Scenery = (() => {
     return [Math.round(x)+u+8*a.dir,Math.round(y)+v+2];
   }
 
+  // Intersect a screen column with the footprint on each street axis,
+  // then lift the back edge to the roof. Adjacent lots overlap in screen
+  // space, so rectangular hit boxes alone can select the wrong house.
+  function insideBlock(obj,u,v) {
+    const [w,d,h]=dimensions(obj.kind,obj.variant,portrait);
+    const c=angle(obj.kind,portrait),s=Math.sqrt(1-c*c), pitch=portrait ? .66 : .5;
+    const back=Math.max((-w/2-c*u)/s,(-d/2+s*u)/c);
+    const front=Math.min((w/2-c*u)/s,(d/2+s*u)/c);
+    const high=obj.kind==='ruins'?23:h+peaks[obj.variant];
+    return back<=front && v>=pitch*back-high && v<=pitch*front+2;
+  }
+
   function pick(point,side) {
     let best=Infinity, chosen=0;
     for(const obj of active) {
       const p=obj.p;
-      if((obj.x>0)!==!!side || state[p+5]<=0) continue;
+      if((obj.x>0)!==!!side || (state[p]===4 && state[p+5]<=0)) continue;
       const [x,y]=screenAt(obj.x,obj.y);
       const [width,above,below]=bounds[obj.kind];
       const u=point.sx-x, v=point.sy-y;
       if(Math.abs(u)>width+4 || v< -above-4 || v>below+7) continue;
+      if(cityPlot(obj.kind) && !insideBlock(obj,u,v)) continue;
       const d2=u*u+(v+above*.4)**2;
       if(d2<best) { best=d2; chosen=p; }
     }
@@ -158,7 +200,8 @@ const Scenery = (() => {
     const canvas = document.createElement('canvas');
     canvas.width=canvas.height=224;
     const g = canvas.getContext('2d');
-    const pitch = portrait ? .66 : .5, c = portrait ? .73 : .86, s = Math.sqrt(1-c*c);
+    const pitch = portrait ? .66 : .5, c = angle(kind,portrait), s = Math.sqrt(1-c*c);
+    const urban = cityPlot(kind);
     const P = (x,y,z=0)=>[c*x-s*y,pitch*(s*x+c*y)-z];
     const base = ()=>g.setTransform(1,0,0,1,anchor,anchor);
     let seed = 31+variant*919+kind.charCodeAt(0);
@@ -197,8 +240,8 @@ const Scenery = (() => {
       rect(colors[0],0,0,w,d);
       base();
     }
-    const dirt = winter?'#5c5d6617':'#8049212b';
-    const shade = winter?'#2a355469':'#301b156e';
+    const dirt = urban?'#3d36362b':winter?'#5c5d6617':'#8049212b';
+    const shade = urban?'#19192380':winter?'#2a355469':'#301b156e';
     const dark = winter?'#292d3a':'#392316';
     const wood = winter?['#c4c5c0','#745546','#48372f']:['#c68e4e','#936033','#583819'];
     const stucco = ['#efd3a3','#c39564','#8a5d3e'];
@@ -261,6 +304,176 @@ const Scenery = (() => {
       }
       base();
     }
+    // Soot-streaked terraces, workshops and mills. Every lot has four
+    // ground-floor windows aligned with windowCenter in both projections.
+    function block() {
+      const [w,d,h]=dimensions(kind,variant,portrait);
+      const x=-w/2,y=-d/2, wall=masonry[variant],peak=peaks[variant];
+      const factory=variant===2 || variant===4 || variant===6;
+      const stone=['#c2b499','#968574','#665849'];
+      const flashing=['#9e9786','#575450','#353437'];
+      const stack=['#ad806d','#794a38','#492d28'];
+      const glass=['#34404b','#514f4c','#28303b','#6a767b'];
+      footing(w,d,h);
+      box(x,y,0,w,d,h,wall);
+      // Cache the surviving panes and their spill separately. They shine
+      // through the blue night tint and go dark when the walls give way.
+      function lamp(x,y,width,height) {
+        if(stage===2) return;
+        const spot=document.createElement('canvas');
+        spot.width=spot.height=48;
+        const {a,b,c,d,e,f}=g.getTransform().translate(x+width/2,y+height/2);
+        canvas.lamps??=[];
+        canvas.lamps.push({spot,x:Math.round(e)-anchor,y:Math.round(f)-anchor});
+        const light=spot.getContext('2d');
+        light.setTransform(a,b,c,d,24,24);
+        const glow=light.createRadialGradient(0,0,1,0,0,22);
+        glow.addColorStop(0,'#ffc36f99');glow.addColorStop(.42,'#ff892d44');glow.addColorStop(1,'#fc5c1100');
+        light.fillStyle=glow;
+        light.fillRect(-22,-22,44,44);
+        light.fillStyle='#ffc270cb';
+        light.fillRect(-width/2,-height/2,width,height);
+        if(height>5) {
+          light.clearRect(-.7,-height/2,1.4,height);
+          light.clearRect(-width/2,-1,width,1.2);
+        }
+      }
+      function pane(center,top,width,height,lit) {
+        const a=center-width/2;
+        rect('#342b2a95',a-1,top-1,width+2,height+3);
+        rect('#251f22',a,top,width,height);
+        rect(lit?'#e59a44':glass[Math.floor(rand()*4)],a+1,top+1,width-2,height-2);
+        rect(lit?'#ffd487':'#bacdda60',a+1,top+1,width-2,2);
+        rect('#221e1e',center-.7,top,1.4,height);
+        rect('#211e20',a,top+height*.44,width,1);
+        rect('#ddc8a7',a-1,top+height,width+2,1.3);
+        if(lit) lamp(a+1,top+1,width-2,height-2);
+        if(!lit && rand()<.22) stroke('#4c392b',2,[a,top+2],[a+width,top+height-2]);
+      }
+      for(const side of [1,2]) {
+        const len=side===1?w:d;
+        plane(side===1?x:-x,side===1?-y:y,h,side);
+        for(let row=0;row<h;row+=4) {
+          rect('#21181426',0,row,len,.75);
+          for(let k=(row%8?2:6);k<len-5;k+=8) {
+            rect(rand()<.5?'#f4e8c822':'#17121a26',k,row+.6,7,3);
+          }
+        }
+        // Vertical rain marks and shell pitting at street level.
+        for(let k=0;k<60;k++) {
+          rect(k%3?'#17141a3b':'#efe0bd32',rand()*(len-3),rand()*(h-4),2+rand(),1+3*rand());
+        }
+        rect('#1e19197a',0,h-5,len,5);
+        rect('#221c19a0',0,0,len,4);
+        rect('#ddc4a878',1,2,2,h-2);
+        rect('#41353089',len-4,2,3,h-2);
+        if(h>=36) {
+          const top=h-35;
+          rect('#31242580',0,h-22,len,2);
+          rect('#deb997aa',0,h-23,len,1);
+          for(let j=0;j<4;j++) pane(len*(j+.5)/4,top,factory?13:10,10,rand()<.08);
+          if(variant===5) {
+            rect('#453933',0,2,len,2);
+            for(let a=1;a<len-1;a+=6) rect('#af9b83',a,1,3,4);
+          }
+        }
+        for(const fraction of [.22,.78]) {
+          const u=len*fraction;
+          pane(u,h-20,15,12,false);
+          rect('#d2b898',u-9,h-22,18,2);
+          rect('#211e2066',u-9,h-7,18,2);
+        }
+        const wide=factory&&side===2, dw=wide?16:11, door=(len-dw)/2;
+        rect('#2b2322',door-2,h-21,dw+4,21);
+        rect(wide?'#485055':'#4b3930',door,h-18,dw,18);
+        rect('#171514',door+dw*.5,h-18,1.4,18);
+        if(wide) for(let b=3;b<18;b+=3) rect('#1d2225',door,h-b,dw,1);
+        else {
+          rect('#261b18',door,h-17,dw,5);
+          rect(variant%3?'#717c7d':'#eead50',door+2,h-16,dw-4,3);
+          if(variant%3===0) lamp(door+2,h-16,dw-4,3);
+          rect('#c78e46',door+dw-2,h-8,1,2);
+        }
+        rect('#d1b896',door-2,h-22,dw+4,2);
+        rect('#262126',len-4,2,1.5,h-3);
+        if(variant===1 || variant===7) {
+          // Faded metal canopies and iron shop brackets.
+          rect('#241b1888',door-2,h-20,dw+5,5);
+          rect(variant===7?'#314e4b':'#78362d',door-3,h-21,dw+6,4);
+          rect('#e6c18e',door-3,h-18,dw+6,1);
+        }
+        base();
+      }
+      box(x-1,y-1,h-1,w+2,d+2,3,variant===5?stone:flashing);
+      if(variant===4) {
+        // North-light sawtooth roof with an iron grid over each glass face.
+        for(let k=0;k<3;k++) {
+          const a=y+k*d/3;
+          poly('#52433c',P(-x,a,h+1),P(-x,a,h+peak),P(-x,a+d/3,h+1));
+          const [u,v]=P(x,a,h+peak);
+          g.setTransform(c,s*pitch,-s,c*pitch+(peak-1)*3/d,anchor+u,anchor+v);
+          rect('#404448',0,0,w,d/3);
+          for(let j=1;j<w-4;j+=7) rect(j%3?'#889497':'#555f67',j,2,6,d/5);
+          rect('#d3cbb7',0,0,w,2);
+          base();
+        }
+      } else if(peak) {
+        const tile=variant===1 || variant===7;
+        poly(wall[2],P(-x,y,h),P(-x,0,h+peak),P(-x,-y,h));
+        for(const sign of [-1,1]) {
+          const [u,v]=P(x-2,0,h+peak+2);
+          g.setTransform(c,s*pitch,-s*sign,c*pitch*sign+peak/(2-y),anchor+u,anchor+v);
+          const dark=sign===1;
+          rect(tile?(dark?'#7f4234':'#b36d50'):(dark?'#44474a':'#767776'),0,0,w+4,2-y);
+          for(let j=0;j<w+3;j+=4) rect('#1916193d',j,0,1,2-y);
+          for(let row=0;row<-y;row+=5) {
+            rect('#18171d77',0,row,w+4,1);
+            for(let k=0;k<4;k++) rect('#fde7c343',rand()*(w-4),row+1,5,1);
+          }
+          rect('#222023',0,-y,w+4,2);
+          if(dark && variant%2===0) {
+            for(let k=14;k<w-7;k+=26) {
+              rect('#242227',k,7,10,12);
+              rect('#87929a',k+1,9,8,8);
+              rect('#363337',k+4,9,1,9);
+            }
+          }
+        }
+        base();
+        stroke(tile?'#c5865f':'#a09f96',2,P(x-2,0,h+peak+2),P(-x+2,0,h+peak+2));
+      } else {
+        plane(x,y,h+2,0);
+        rect('#504d4a',0,0,w,d);
+        for(let i=1;i<w;i+=8) rect('#6d6862',i,0,1,d);
+        for(let i=0;i<35;i++) rect('#1a151638',rand()*(w-7),rand()*(d-5),7,5);
+        for(let k=0;k<2;k++) {
+          box(x,y+k*(d-3),h+2,w,3,4,stone);
+          box(x+k*(w-3),y,h+2,3,d,4,stone);
+        }
+        box(x+8,y+8,h+2,17,15,8,wall);
+        box(x+7,y+7,h+10,19,17,2,flashing);
+        for(let k=0;k<3;k++) box(x+10+k*4,y+11,h+12,3,9,1,iron);
+        if(variant===5) {
+          // A riveted water tank and its cradle on the corner hotel.
+          box(5,-3,h+2,18,16,5,iron);
+          const [a,b]=P(14,5,h+7);
+          for(let j=0;j<16;j++) {
+            g.beginPath(); g.ellipse(a,b-j,10,10*pitch,0,0,2*Math.PI);
+            g.fillStyle=j===15?'#929086':j%8?'#494e50':'#242629'; g.fill();
+          }
+          rect('#d6cca155',a-7,b-11,2,12);
+        }
+      }
+      for(let k=0;k<(factory?1:2);k++) {
+        const a=x+10+k*(w-25), b=k?9:-5, z=h+Math.max(peak-7,1);
+        const width=factory?9:6,height=factory?22:12;
+        box(a,b,z,width,7,height,stack);
+        box(a-1,b-1,z+height,width+2,9,2,stone);
+        box(a+1,b+1,z+height+2,width-2,5,1,flashing);
+      }
+      box(-8,-y,0,16,5,2,stone);
+    }
+
     function adobe() {
       const [w,d,h]=dimensions(kind,variant);
       const x=-w/2,y=-d/2;
@@ -355,7 +568,7 @@ const Scenery = (() => {
       }
     }
     function fractures() {
-      const [w,d,h]=dimensions(kind,variant);
+      const [w,d,h]=dimensions(kind,variant,portrait);
       // Fractures start on the gable and spread onto the facade under fire.
       for(let n=0;n<stage;n++) {
         const side=n?1:2;
@@ -373,7 +586,7 @@ const Scenery = (() => {
       }
       base();
       if(stage===2) {
-        plane(-w*.28,-d*.25,h+(winter?5:0),0);
+        plane(-w*.28,-d*.25,h+(urban?peaks[variant]+2:winter?5:0),0);
         for(let i=0;i<45;i++) {
           const u=rand()*27,v=rand()*18;
           rect(i%3?'#241d1bf2':'#634e43',u,v,6,6);
@@ -385,7 +598,7 @@ const Scenery = (() => {
     // Keep a recognizable foundation, rough broken wall ends and exposed
     // beams. The same cached debris remains when the final dust settles.
     function ruins() {
-      const size=dimensions(kind,variant);
+      const size=dimensions(kind,variant,portrait);
       if(!size) {
         footing(15,12,0);
         box(-3,-3,0,6,6,6,wood);
@@ -394,16 +607,21 @@ const Scenery = (() => {
         return;
       }
       const [w,d]=size;
-      const wall=winter?wood:stucco;
+      const wall=urban?masonry[variant]:winter?wood:stucco;
       const burnt=['#745f52','#43342e','#252023'];
       footing(w,d,7);
       plane(-w*.5,-d*.5,0,0);
       rect('#302623ae',0,0,w,d);
+      if(urban) {
+        rect('#3d3431',3,3,w-6,d-6);
+        for(let i=5;i<w;i+=7) rect('#8f767050',i,5,4,d-10);
+      }
       for(let i=0;i<90;i++) {
         rect(i%4?'#3a3029ab':'#181921ba',rand()*(w+24)-12,rand()*(d+20)-10,rand()*9+1,3);
       }
       for(let i=0;i<w-6;i+=6) {
-        box(i-w/2,-d/2,0,6,6,i<12?15:4+rand()*8,wall);
+        const remnant=urban?Math.max(0,23-i+rand()*8):0;
+        box(i-w/2,-d/2,0,6,6,remnant+(i<12?15:4+rand()*8),wall);
       }
       for(let i=6;i<d-6;i+=6) {
         box(-w/2,i-d/2,0,6,6,i<d*.55?6+rand()*9:3+rand()*3,wall);
@@ -421,6 +639,19 @@ const Scenery = (() => {
       for(let i=0;i<w-6;i+=6) {
         if(i>12 && i<w*.7) continue;
         box(i-w/2,d/2-6,0,6,6,4+rand()*6,wall);
+      }
+      if(urban) {
+        // Exposed floor joists, burnt lintel and the remains of one chimney.
+        box(-w/2+2,-d/2+12,0,7,7,23+variant*2,burnt);
+        stroke('#262122',3,P(-w/2,-d/2,22),P(-w/2,-d/2+19,18),P(-w/2,-d/2+27,10));
+        for(let k=0;k<4;k++) {
+          const a=-w/2+k*7;
+          stroke('#1e1b1b',2,P(a,-d/2,16),P(a+8,-d/2+28,4));
+        }
+        for(let k=0;k<42;k++) {
+          const [a,b]=P(rand()*w-w/2,rand()*d-d/2,4);
+          rect(k%2?'#d0ba9885':'#17131aa6',a,b,1+3*rand(),2);
+        }
       }
     }
     // Project the silhouette cast by a tree or pole along the ground.
@@ -484,7 +715,8 @@ const Scenery = (() => {
       footing(10,8,0);
     }
     base();
-    if(stage===3) ruins();
+    if(stage===3 || kind==='ruins') ruins();
+    else if(kind==='block') block();
     else if(kind==='house') adobe();
     else if(kind==='hall'||kind==='shed') depot();
     else if(kind==='rubble'||kind==='stores') debris();
@@ -495,6 +727,7 @@ const Scenery = (() => {
 
   // Extents are half width, height above origin and depth below origin.
   const bounds={
+    block:[49,76,26], ruins:[49,56,26],
     house:[47,53,14], hall:[60,58,18], shed:[39,52,14], rubble:[32,21,8],
     stores:[16,14,6], date:[21,69,1], fir:[15,55,2], bare:[20,50,1], pole:[6,50,1]
   };
@@ -517,7 +750,8 @@ const Scenery = (() => {
       gap=Math.min(gap,Math.max(dx,dy-below,-dy-above));
       if(gap<=0) break;
     }
-    const min=obj.p ? (obj.occupants.length ? .83 : .48) : .26;
+    const min=cityPlot(obj.kind) ? (obj.occupants?.length ? .89 : .62)
+      : obj.p ? (obj.occupants.length ? .83 : .48) : .26;
     return min+(1-min)*Math.max(0,gap)/18;
   }
 
@@ -525,7 +759,8 @@ const Scenery = (() => {
   function garrison(g,obj,portrait,tick) {
     const {sx,sy,occupants}=obj;
     const flag=insignia[occupants[0].side];
-    const roof=sy-dimensions(obj.kind,obj.variant)[2]-(obj.kind==='hall'?12:obj.kind==='shed'?7:0);
+    const roof=sy-dimensions(obj.kind,obj.variant)[2]-
+      (obj.kind==='block'?peaks[obj.variant]:obj.kind==='hall'?12:obj.kind==='shed'?7:0);
     g.save();
     g.globalAlpha=1;
     // This pennant follows the last occupant out of the building.
@@ -600,7 +835,7 @@ const Scenery = (() => {
         }
       }
     }
-    if(hp<1 && (phase==='paused' || tick-state[p+6]<40)) {
+    if(hp>0 && hp<1 && (phase==='paused' || tick-state[p+6]<40)) {
       const top=y-h-(obj.occupants.length && state[p]===3 ? 19 : 6);
       g.fillStyle='#181511';
       g.fillRect(x-13,top,26,4);
@@ -673,7 +908,7 @@ const Scenery = (() => {
   }
 
   function draw(ctx,state,winter,portrait,fxTick,live) {
-    if(!winter && !state[33]) return;
+    if(!items.length) return;
     const {width,height}=ctx.canvas;
     const soldier=phase==='setup' && selection.length===1?selection[0]:phase==='paused'?Camera.target:null;
     for(const obj of active) obj.occupants.length=0;
@@ -690,9 +925,10 @@ const Scenery = (() => {
     items.sort((a,b)=>a.sy-b.sy);
     for(const obj of items) {
       const {sx:x,sy:y,p}=obj;
+      obj.lamps=null;
       if(x < -anchor || y < -anchor || x>width+anchor || y>height+anchor) continue;
       const building=p && state[p]===3;
-      const hp=p ? state[p+5]/(building?90:32) : 1;
+      const hp=p && state[p]!==5 ? state[p+5]/(building?90:32) : 1;
       if(p && state[p+7]>0) {
         const age=fxTick-state[p+7];
         ctx.globalAlpha=1;
@@ -702,7 +938,12 @@ const Scenery = (() => {
       }
       const stage=hp===1?0:hp>.46?1:2;
       ctx.globalAlpha=opacity(obj,x,y,live);
-      ctx.drawImage(sprite(obj,winter,portrait,stage),x-anchor,y-anchor);
+      const image=sprite(obj,winter,portrait,stage);
+      ctx.drawImage(image,x-anchor,y-anchor);
+      if(image.lamps && state[36]) {
+        obj.lamps=image.lamps;
+        obj.brightness=ctx.globalAlpha;
+      }
       if(obj.smoke) Ordnance.smoulder(ctx,x,y,obj.smoke);
       if(!p) continue;
       if(building && obj.occupants.length) garrison(ctx,obj,portrait,fxTick);
@@ -711,5 +952,26 @@ const Scenery = (() => {
     }
     ctx.restore();
   }
-  return {prepare,eligible,pick,windowAt,draw};
+  function lights(ctx) {
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    for(let i=0;i<items.length;i++) {
+      const obj=items[i];
+      if(!obj.lamps) continue;
+      ctx.globalAlpha=state[36]*obj.brightness*.84;
+      for(const lamp of obj.lamps) {
+        const x=obj.sx+lamp.x,y=obj.sy+lamp.y;
+        let visible=true;
+        for(let k=i+1;k<items.length;k++) {
+          const next=items[k];
+          if(next.sy>y+100) break;
+          if(next.kind!=='block' || Math.abs(x-next.sx)>52 || (next.p && !state[next.p+5])) continue;
+          if(insideBlock(next,x-next.sx,y-next.sy)) { visible=false; break; }
+        }
+        if(visible) ctx.drawImage(lamp.spot,x-24,y-24);
+      }
+    }
+    ctx.restore();
+  }
+  return {prepare,eligible,pick,windowAt,draw,lights};
 })();

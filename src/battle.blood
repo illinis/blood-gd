@@ -6,7 +6,8 @@ namespace skirmish
 // 33..39: desert, storm switch, wind, darkness, visibility, terrain version, days.
 // 40..41: sand fatalities by army. 44..48: ranged attacks,
 // misses, covered hits, wounds and panics. 49..50: terrain RNG and map seed.
-// 52..53: orders, 54: map object count. 56..59: launches, mines, impacts, blast hits.
+// 52..53: orders, 54: map object count, 55: urban combat.
+// 56..59: launches, mines, impacts, blast hits.
 // 60..99: 20 counts per army. 100..24099: up to 1,000 soldiers.
 // Each 24-value unit stores x, y, hp, max hp, team, kind, cooldown, target,
 // last attack, last hit, queued damage, projectile target + 1, fear, injuries,
@@ -190,7 +191,7 @@ priv fn strike(mut s: [f32], i: u64, target: u64) {
         let cover = s[target + 14]
         if cover > 0.0 {
             factor *= if cover == 1.0 { 0.42f32 } else if cover == 2.0 { 0.58f32 }
-                else if cover == 3.0 { 0.24f32 } else { 0.60f32 }
+                else if cover == 3.0 { 0.24f32 } else if cover == 5.0 { 0.5f32 } else { 0.60f32 }
             s[46] += 1.0
         }
     }
@@ -249,7 +250,7 @@ priv fn report(s: [f32], cell: u64, side: u64, mut reports: [u32], columns: [u32
 }
 
 priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
-    mut reports: [u32], columns: [u32], next: [u32], mut routes: [u32]) {
+    mut reports: [u32], columns: [u32], next: [u32], mut routes: [u32], blocks: [u32]) {
     let i = slot(j)
     // An arrow already in flight can land after the archer falls.
     if s[i + 11] > 0.0 && s[26] - s[i + 8] >= 10.0 {
@@ -397,18 +398,27 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     let target = slot(foe)
     let distance = std.f32.sqrt(nearest)
     let sight = s[37] * (1.0f32 + s[i + 23] * s[36] * 0.35f32 / (1.0f32 - 0.35f32 * s[36]))
-    let visible = distance <= sight
+    let city = s[55] == 1.0
+    let blocked = city && distance <= sight && distance > 40.0 && kind != 18 && screened(s, blocks, i, target)
+    let visible = distance <= sight && !blocked
     // Beyond visual contact, close on the reported sector without a firing lock.
     s[i + 7] = if visible { foe.to_f32() } else { -1.0f32 }
     // Mortars can lob rounds toward a reported contact outside direct sight.
     let reach = if kind == 18 { unit.reach } else { std.f32.min(unit.reach, sight) }
     let crippled = (s[i + 13].to_u32() & 2u32) != 0
     // The first wind-up starts on arrival. Later cooldowns run on the march.
-    if s[i + 8] >= 0.0 || distance <= reach { s[i + 6] -= 1.0 }
+    let closing = distance > reach || blocked
+    if s[i + 8] >= 0.0 || !closing { s[i + 6] -= 1.0 }
     // Hold a firing position while the first wave approaches, but break
     // cover eventually so distant entrenched armies cannot deadlock.
     let holding = s[i + 14] > 0.0 && unit.reach > 40.0 && s[26] < 240.0
-    if distance > reach {
+    if city {
+        // Pause to check the next street, then bound forward. A position
+        // overlooking an enemy is held as long as it has a clear shot.
+        holding = s[post(j)] > 0.0 && unit.reach > 40.0 &&
+            s[26] - s[post(j) + 3] < 18.0f32 + (j % 13).to_f32()
+    }
+    if closing {
         if !holding {
             let height = s[i + 19]
             let footing = if height < -4.5 || height > 45.0 { 0.72f32 } else { 1.0f32 }
@@ -418,8 +428,8 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
             if escort && distance > 65.0 { pace *= 0.84 }
             if order == 3.0 && distance < 160.0 && unit.reach <= 40.0 { pace *= 0.68 }
             if s[26] - s[i + 9] < 5.0 && human(kind) { pace *= 0.55 }
-            let tx = if visible { s[target] } else { std.f32.floor(s[target] / 64.0f32) * 64.0f32 + 32.0f32 }
-            let ty = if visible { s[target + 1] } else { std.f32.floor(s[target + 1] / 64.0f32) * 64.0f32 + 32.0f32 }
+            let tx = if visible || blocked { s[target] } else { std.f32.floor(s[target] / 64.0f32) * 64.0f32 + 32.0f32 }
+            let ty = if visible || blocked { s[target + 1] } else { std.f32.floor(s[target + 1] / 64.0f32) * 64.0f32 + 32.0f32 }
             let dx = (tx - x) / distance
             let dy = (ty - y) / distance
             // Turn across the direction of advance, never away from it.
@@ -468,7 +478,7 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     }
     // Fire from a fixed window or tree rather than being pushed out by
     // passing allies. On the march, take a nearby free post between shots.
-    if s[post(j)] > 0.0 && (distance <= reach || holding) {
+    if s[post(j)] > 0.0 && (!closing || holding) {
         if s[i + 14] == 4.0 && reach > 40.0 && distance > 36.0 {
             // Keep the trunk between shooter and target. The two occupants
             // lean out on opposite sides and shift as the front turns.
@@ -485,7 +495,7 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
         }
         return
     }
-    if approach_cover(mut s, j, target, reach, mut routes) {
+    if approach_cover(mut s, j, target, reach, closing, mut routes) {
         let p = structure(s[post(j) + 2].to_u64() - 1)
         let dx = s[p + 1] - x
         let dy = s[p + 2] - y
@@ -516,6 +526,8 @@ priv fn advance(mut s: [f32]) {
     let columns = [0u32; 52]
     let next = [0u32; 1000]
     let routes = [0u32; 100]
+    let blocks = [0u32; 464]
+    if s[55] == 1.0 { city_blocks(s, mut blocks) }
     occupy(mut s)
     for j in 0..n {
         let i = slot(j)
@@ -540,7 +552,10 @@ priv fn advance(mut s: [f32]) {
     // Plan from one common snapshot. Seeing the other side's movement first
     // would give the second team an advantage when checking attack range.
     let motion = [0.0f32; 2000]
-    for j in 0..n { act(mut s, j, mut motion, heads, links, mut reports, columns, next, mut routes) }
+    for j in 0..n {
+        act(mut s, j, mut motion, heads, links, mut reports, columns, next, mut routes, blocks)
+        if s[55] == 1.0 { street_step(s, blocks, j, mut motion) }
+    }
     // Resolve movement and damage together so fatal attacks can yield a draw.
     for j in 0..n {
         let i = slot(j)
@@ -561,7 +576,9 @@ pub fn battle(mut s: [f32], command: u32) -> i32 {
     if command == 0 {
         for n in 0..s[54].to_u64() {
             let p = structure(n)
-            if s[p] != 3.0 && s[p] != 4.0 { return -1 }
+            if s[p] != 3.0 && s[p] != 4.0 && s[p] != 5.0 { return -1 }
+            if !(std.f32.abs(s[p + 1]) <= 915.0 && std.f32.abs(s[p + 2]) <= 429.0) { return -1 }
+            if !(s[p + 3] > 0.0 && s[p + 3] <= 44.0) { return -1 }
             if !(s[p + 4] >= 1.0 && s[p + 4] <= 8.0) || s[p + 4].to_u32().to_f32() != s[p + 4] { return -1 }
         }
         let totals = [0.0f32; 2]

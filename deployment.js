@@ -296,15 +296,16 @@ function finishMove(dx,dy,post=0) {
   const others=actors.filter(a=>a.side===selection[0].side && !moving.has(a));
   const offset=freeOffset(selection,others,dx,dy);
   if(offset) {
-    for(const a of selection) {
-      coord(a,a.x+offset.x,a.y+offset.y);
-      custom[a.side].set(a.key,{x:a.x,y:a.y});
-    }
-    anchorFlags();
+    for(const a of selection) coord(a,a.x+offset.x,a.y+offset.y);
+  }
+  // Save the actual positions after any overflow moves out to the street.
+  previewShelters();
+  anchorFlags();
+  if(offset) {
+    for(const a of selection) custom[a.side].set(a.key,{x:a.x,y:a.y});
     updateHUD();
     tone(365);
   }
-  previewShelters();
   clearSelection();
 }
 
@@ -364,7 +365,7 @@ function previewMove(e) {
   if(building) { previewWork(p); return; }
   if(selection.length===1) {
     const post=shelterDrop(p);
-    $('#hint span').textContent=post?(state[post]===3?'Enter building':'Take tree cover'):'Pick a destination';
+    $('#hint span').textContent=post?(state[post]===3?'Enter building':state[post]===5?'Shelter in rubble':'Take tree cover'):'Pick a destination';
   }
   if(!drag) {
     if(!selection.length && e.pointerType!=='touch') {

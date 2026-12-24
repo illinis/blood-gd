@@ -91,7 +91,8 @@ priv fn blast(mut s: [f32], x: f32, y: f32, radius: f32, power: f32) {
         }
         let cover = s[i + 14]
         let factor = if cover == 1.0 { 0.32f32 } else if cover == 2.0 { 0.62f32 }
-            else if cover == 3.0 { 0.22f32 } else if cover == 4.0 { 0.72f32 } else { 1.0f32 }
+            else if cover == 3.0 { 0.22f32 } else if cover == 4.0 { 0.72f32 }
+            else if cover == 5.0 { 0.58f32 } else { 1.0f32 }
         s[i + 21] += (2.0f32 - distance) * 0.24f32 * factor
         if distance < 1.0 {
             s[i + 10] += power * (1.0f32 - distance) * factor
