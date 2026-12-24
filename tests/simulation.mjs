@@ -125,6 +125,37 @@ test('manually positioned guards move from the player-selected coordinates', () 
   assert.equal(state[header + stride + 1], 45);
 });
 
+test('enemy reports resolve ties by roster order even after a flank', () => {
+  // All three units are at sector centers. The two enemies are outside
+  // the local 3x3 search and the first in the roster is scanned last.
+  for (const side of [0, 1]) {
+    const {state:s, step} = side ? deploy(army(2), army(1)) : deploy(army(1), army(2));
+    const scout = header + (side ? 2 : 0) * stride;
+    const first = header + (side ? 0 : 1) * stride;
+    const sign = side ? -1 : 1;
+    s.set([-40 * sign, 40], scout);
+    s.set([120 * sign, 40], first);
+    s.set([-200 * sign, 40], first + stride);
+    step();
+    assert.equal(s[scout + 7], side ? 0 : 1);
+  }
+});
+
+test('neighboring allied sectors still supply collisions, officers, lights and patients', () => {
+  const {state:s, step} = deploy(platoon(0, 0, 12, 17, 19), army(1));
+  // The first pair straddles a sector boundary. The support units are
+  // outside collision range but within 80 units of the wounded guard.
+  s.set([-85, -35, 30], header);
+  s.set([-75, -25], header + stride);
+  s.set([-135, 10], header + 2 * stride);
+  s.set([-120, 21], header + 3 * stride);
+  s.set([-50, -85], header + 4 * stride);
+  step();
+  assert.ok(s[header + 1] < -35 && s[header + stride + 1] > -25);
+  assert.ok(s[header + 23] > 0 && s[brain] > 0);
+  assert.ok(s[header + 4 * stride] < -50, 'Medic should move toward the wounded ally in the next sector');
+});
+
 test('identical rosters, formations and seed reproduce the entire final state', () => {
   const replay = () => fight(mixed, mixed, 732, [2, 3]);
   assert.deepEqual(replay(), replay());

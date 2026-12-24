@@ -20,6 +20,18 @@ const Troops = (() => {
     aether: ['daf7eb','a1dcdb','4c8d9e'], ember: ['fff5b9','ffb334','ef6020']
   };
   const poses = new Map();
+  // Decode the shared palette once, in the byte order used by ImageData.
+  for(const [name,ramp] of Object.entries(palette)) {
+    palette[name]=ramp.map(hex=>{
+      const rgb=parseInt(hex,16);
+      return 0xff000000 | (rgb & 255)<<16 | (rgb & 65280) | rgb>>16;
+    });
+  }
+  // Only the occupied rectangle of a pose reaches the canvas. Keeping its
+  // offset from the feet also anchors mirrored sprites and projected shadows.
+  function draw(ctx,image,x=0,y=0) {
+    ctx.drawImage(image,x+image.left,y+image.top);
+  }
   const yawFor = view => view === 0 ? 0.63 : view > 0 ? 1.22 : -0.52;
   const tilt = .46, up = Math.sqrt(1-tilt*tilt);
   const torchX=10, torchY=3, torchZ=26;
@@ -32,16 +44,16 @@ const Troops = (() => {
 
   // A wounded rider retains the uniform but leaves the horse to crawl.
   const ARM=1, LEG=2, HEAD=4;
+  const colors=new Uint32Array(size*size), depths=new Float32Array(size*size);
+  const normals=new Int8Array(size*size);
   function render(team, kind, gait, attack, view, wound, crawling, detached=0, cowering=false, dead=false, flight=-1) {
-    const image = document.createElement('canvas');
-    image.width = image.height = size;
-    const ctx = image.getContext('2d',{willReadFrequently:true});
-    const pixels = ctx.createImageData(size, size);
-    const colors = new Uint32Array(pixels.data.buffer);
-    const depths = new Float32Array(size * size).fill(-Infinity);
+    // Reuse the rasterizer's full-size scratch buffers for every pose.
+    colors.fill(0);
+    depths.fill(-Infinity);
     // Horizontal surface normals for side lighting. Zero is unpainted,
     // -1 and 1 are side faces, 2 is a horizontal face.
-    const normals = image.normals = new Int8Array(size*size);
+    normals.fill(0);
+    let minX=size,minY=size,maxX=0,maxY=0;
     const yaw = yawFor(view);
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const project = (x, y, z) => [
@@ -51,7 +63,7 @@ const Troops = (() => {
 
     // A projected rectangle is a parallelogram. Its local coordinates also
     // interpolate the depth at each pixel center.
-    function face(a, b, d, hex, normal) {
+    function face(a, b, d, ink, normal) {
       const ux=b[0]-a[0], uy=b[1]-a[1], vx=d[0]-a[0], vy=d[1]-a[1];
       const det = ux*vy - vx*uy;
       if (Math.abs(det) < 0.001) return;
@@ -59,15 +71,17 @@ const Troops = (() => {
       const right=Math.min(size,Math.ceil(a[0]+Math.max(ux,0)+Math.max(vx,0)));
       const top=Math.max(0,Math.floor(a[1]+Math.min(uy,0)+Math.min(vy,0)));
       const bottom=Math.min(size,Math.ceil(a[1]+Math.max(uy,0)+Math.max(vy,0)));
-      const rgb = parseInt(hex,16);
-      const ink = 0xff000000 | (rgb & 255)<<16 | (rgb & 65280) | rgb>>16;
       for (let y=top; y<bottom; y++) for (let x=left; x<right; x++) {
         const dx=x+0.5-a[0], dy=y+0.5-a[1];
         const u=(dx*vy-dy*vx)/det, v=(dy*ux-dx*uy)/det;
         if (u < 0 || u > 1 || v < 0 || v > 1) continue;
         const z = a[2]+(b[2]-a[2])*u+(d[2]-a[2])*v;
         const p=y*size+x;
-        if (z >= depths[p]) { depths[p]=z; colors[p]=ink; normals[p]=normal; }
+        if (z >= depths[p]) {
+          depths[p]=z; colors[p]=ink; normals[p]=normal;
+          minX=Math.min(x,minX); maxX=Math.max(x,maxX);
+          minY=Math.min(y,minY); maxY=Math.max(y,maxY);
+        }
       }
     }
 
@@ -676,21 +690,36 @@ const Troops = (() => {
       else guard();
     }
 
-    // Fade sunlit faces on the ground to distinguish bodies from combatants.
-    if (dead) {
-      for (let p=0;p<colors.length;p++) {
-        const c=colors[p];
-        if (!c) continue;
+    // Allow one pixel for the inked outline around the visible faces.
+    const left=Math.max(0,minX-1), top=Math.max(0,minY-1);
+    const image=document.createElement('canvas');
+    const w=image.width=Math.min(size,maxX+2)-left;
+    const h=image.height=Math.min(size,maxY+2)-top;
+    image.left=left-origin;
+    image.top=top-ground;
+    const ctx=image.getContext('2d',{willReadFrequently:true});
+    const pixels=ctx.createImageData(w,h), output=new Uint32Array(pixels.data.buffer);
+    // Keep compact source pixels for torchlight. No canvas readback when
+    // a troop changes direction or is illuminated for the first time.
+    if(!dead && !detached && flight<0) {
+      image.pixels=pixels;
+      image.normals=new Int8Array(w*h);
+    }
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+      const p=(top+y)*size+left+x, q=y*w+x;
+      const c=colors[p];
+      if(!c) {
+        if(colors[p-1] || colors[p+1] || colors[p-size] || colors[p+size]) output[q]=0xff281a1d;
+      } else if(dead) {
+        // Fade sunlit faces on the ground to distinguish the fallen.
         const r=12+Math.floor((c&255)*.49);
         const g=7+Math.floor(((c>>>8)&255)*.46);
         const b=9+Math.floor(((c>>>16)&255)*.46);
-        colors[p]=0xff000000 | b<<16 | g<<8 | r;
+        output[q]=0xff000000 | b<<16 | g<<8 | r;
+      } else {
+        output[q]=c;
+        if(image.normals) image.normals[q]=normals[p];
       }
-    }
-    // Ink only the silhouette, leaving internal edges lit by the three faces.
-    for (let p=1;p<colors.length-1;p++) {
-      if (!colors[p] && (depths[p-1]>-Infinity || depths[p+1]>-Infinity ||
-          depths[p-size]>-Infinity || depths[p+size]>-Infinity)) colors[p]=0xff281a1d;
     }
     ctx.putImageData(pixels,0,0);
     return image;
@@ -705,16 +734,25 @@ const Troops = (() => {
     if (crawling || (wound&HEAD)) cowering=false;
     if (cowering) gait=0;
     if (crawling || cowering || (wound&HEAD)) attack=false;
+    // Both feet meet at the same height twice per stride. Tracks, flags,
+    // burrowers and prone head movements use the full four-frame cycle.
+    if(gait===4 && !crawling && kind!==8 && kind!==14 && kind!==15 && kind!==17) gait=2;
     const key=team | (kind<<1) | (gait<<6) | (attack<<9) | ((view+1)<<10) |
       (wound<<12) | (crawling<<15) | (cowering<<16);
-    if (!poses.has(key)) poses.set(key,render(team,kind,gait,attack,view,wound,crawling,0,cowering));
-    return poses.get(key);
+    let image=poses.get(key);
+    if(!image) {
+      if(poses.size>=1536) poses.delete(poses.keys().next().value);
+      image=render(team,kind,gait,attack,view,wound,crawling,0,cowering);
+      poses.set(key,image);
+    }
+    return image;
   }
 
+  const bodies=new Map();
   function fallen(team,kind,view,wound) {
-    const key=(1<<17) | team | (kind<<1) | ((view+1)<<10) | (wound<<12);
-    if (!poses.has(key)) poses.set(key,render(team,kind,0,false,view,wound,false,0,false,true));
-    return poses.get(key);
+    const key=team | (kind<<1) | ((view+1)<<10) | (wound<<12);
+    if (!bodies.has(key)) bodies.set(key,render(team,kind,0,false,view,wound,false,0,false,true));
+    return bodies.get(key);
   }
 
   // A short strip of voxel poses is shared by simultaneous blasts.
@@ -731,52 +769,34 @@ const Troops = (() => {
 
   const parts = new Map();
   function part(team, kind, bit) {
-    const key=[team,kind,bit].join();
+    const key=team | (kind<<1) | (bit<<6);
     if (parts.has(key)) return parts.get(key);
     const source=render(team,kind,0,false,0,0,false,bit);
-    const {left,top,w,h}=frame(source);
+    const {width:w,height:h}=source;
     const image=document.createElement('canvas');
     image.width=image.height=16;
     const ctx=image.getContext('2d');
     ctx.imageSmoothingEnabled=false;
     const scale=Math.min(1,16/Math.max(w,h));
     const width=Math.round(w*scale), height=Math.round(h*scale);
-    ctx.drawImage(source,left,top,w,h,Math.floor((16-width)/2),Math.floor((16-height)/2),width,height);
+    ctx.drawImage(source,Math.floor((16-width)/2),Math.floor((16-height)/2),width,height);
     parts.set(key,image);
     return image;
-  }
-
-  // Frame each silhouette once. Tiny infantry and large vehicles both
-  // occupy the portrait square without clipping their weapons or headgear.
-  const frames = new WeakMap();
-  function frame(image) {
-    if (frames.has(image)) return frames.get(image);
-    const pixels=image.getContext('2d').getImageData(0,0,size,size).data;
-    let left=size,right=0,top=size,bottom=0;
-    for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
-      if (!pixels[(y*size+x)*4+3]) continue;
-      left=Math.min(left,x); right=Math.max(right,x);
-      top=Math.min(top,y); bottom=Math.max(bottom,y);
-    }
-    const w=right-left+1,h=bottom-top+1;
-    const crop={left,top,w,h};
-    frames.set(image,crop);
-    return crop;
   }
 
   function portrait(canvas, team, kind) {
     const ctx=canvas.getContext('2d');
     const image=pose(team,kind);
-    const {left,top,w,h}=frame(image);
+    const {width:w,height:h}=image;
     const zoom=.9*Math.min(canvas.width/w,canvas.height/h);
     ctx.save();
     ctx.resetTransform();
     ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.imageSmoothingEnabled=false;
     if (team) { ctx.translate(canvas.width,0); ctx.scale(-1,1); }
-    ctx.drawImage(image,left,top,w,h,Math.round((canvas.width-w*zoom)/2),
+    ctx.drawImage(image,Math.round((canvas.width-w*zoom)/2),
       Math.round((canvas.height-h*zoom)/2),Math.round(w*zoom),Math.round(h*zoom));
     ctx.restore();
   }
-  return {pose, fallen, thrown, part, portrait, torchOffset, origin, ground};
+  return {pose, fallen, thrown, part, portrait, torchOffset, draw};
 })();

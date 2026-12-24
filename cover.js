@@ -123,27 +123,65 @@ const Cover = (() => {
     }
   }
 
+  function section(g,type,point,snow) {
+    if(type===1) trench(g,point,portrait,snow);
+    if(type===2) sandbags(g,point,portrait);
+  }
+
+  // A trench costs hundreds of small paint operations. Keep one tightly
+  // cropped sprite per placed section, rebuilding only on edits, rotation
+  // or a new sand bed. The camera translates by whole projected pixels.
+  const placed=[];
+  function stamp(index,screen,type,x,y,snow,version,seed) {
+    const item=placed[index]??={canvas:document.createElement('canvas')};
+    if(item.type===type && item.x===x && item.y===y && item.snow===snow &&
+       item.vertical===portrait && item.version===version && item.seed===seed) return item;
+    const line=[];
+    let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+    for(let t=-31;t<=31;t++) {
+      const [u,v]=screen(x+slope*t,y+t);
+      const px=Math.round(u)-cx, py=Math.round(v)-cy;
+      line.push([px,py]);
+      left=Math.min(left,px);
+      right=Math.max(right,px);
+      top=Math.min(top,py);
+      bottom=Math.max(bottom,py);
+    }
+    // Allow room on both sides for the bank and scattered spoil.
+    const dx=portrait?9:34, dy=portrait?24:19;
+    left-=dx;
+    top-=dy;
+    Object.assign(item,{type,x,y,snow,vertical:portrait,version,seed,left,top});
+    item.canvas.width=right+dx-left;
+    item.canvas.height=bottom+dy-top;
+    const g=item.canvas.getContext('2d');
+    g.imageSmoothingEnabled=false;
+    g.translate(-left,-top);
+    section(g,type,(_,along)=>line[along+31],snow);
+    return item;
+  }
+
   function draw(ctx,state,screen,preview) {
-    const snow=isWinter();
-    function section(type,x,y,ghost) {
+    const snow=isWinter(), version=state[33]?state[38]:0, seed=state[33]?state[24]:0;
+    ctx.save();
+    ctx.imageSmoothingEnabled=false;
+    for(let i=worksAt;i<worksAt+36;i+=3) {
+      if(!state[i]) continue;
+      const item=stamp((i-worksAt)/3,screen,state[i],state[i+1],state[i+2],snow,version,seed);
+      ctx.drawImage(item.canvas,cx+item.left,cy+item.top);
+    }
+    if(preview) {
+      const {type,x,y,valid}=preview;
       const point=(across,along)=>{
         const [px,py]=screen(x+across+slope*along,y+along);
         return [Math.round(px),Math.round(py)];
       };
-      const portrait=Math.abs(point(0,30)[0]-point(0,-30)[0])>40;
       ctx.save();
-      if(ghost) ctx.globalAlpha*=ghost.valid ? .64 : .3;
-      if(type===1) trench(ctx,point,portrait,snow);
-      if(type===2) sandbags(ctx,point,portrait);
+      ctx.globalAlpha*=valid ? .64 : .3;
+      section(ctx,type,point,snow);
       ctx.restore();
-      if(ghost) footprint(ctx,point,ghost.valid);
+      footprint(ctx,point,valid);
     }
-    ctx.save();
-    ctx.imageSmoothingEnabled=false;
-    for(let i=worksAt;i<worksAt+36;i+=3) {
-      if(state[i]) section(state[i],state[i+1],state[i+2],null);
-    }
-    if(preview) section(preview.type,preview.x,preview.y,preview);
     ctx.restore();
   }
   return {draw};

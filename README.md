@@ -84,6 +84,8 @@ On Windows the build also detects a local compiler in `.tools/bin` and [WASI SDK
 
 The optional desktop and touch test uses Playwright and Chromium. With `playwright` available to Node, run `node --test tests/browser.cjs`. Set `CHROME_PATH` to use a local Chrome executable in place of Playwright’s Chromium.
 
+Run `node benchmarks/battle.cjs` with the same browser setup to measure all three maps at 1366 × 768. Each battle starts with two identical 500-troop rosters and a fixed seed, then runs for 1,200 ticks at 4× speed. The table shows average frames per second, the 95th percentile frame interval, the number of frames over 50 ms and simulation ticks per second (120 at full speed). Pass a previous checkout as the first argument to compare builds on the same machine. Keep the browser and system load consistent between runs.
+
 ## How it works
 
 - [battle.blood](src/battle.blood) places formations, plans simultaneous movement and tracks projectiles at 30 ticks per second. Troops search adjacent sectors for enemies and torchlight, and share reports of distant enemies. Replaying the same setup, cover, seed and weather inputs reproduces a battle.

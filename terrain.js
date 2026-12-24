@@ -108,12 +108,26 @@ const Terrain = (() => {
     return {canvas, ctx, width, height, stride, portrait, pixels, data, previous:new Int32Array(width)};
   }
 
+  // In landscape a whole scanline shares a grid row. Interpolate its
+  // heights and brightness once per grid point instead of once per pixel.
+  const levels = new Float64Array(cols), tones = new Float64Array(cols);
+  function scanline(state, worldY) {
+    const gy = worldY / step + 60, row = (gy | 0) * cols;
+    const v = gy - (gy | 0);
+    for (let x = 0; x < cols; x++) {
+      const i = row + x;
+      levels[x] = state[base+i] + v * (state[base+i+cols] - state[base+i]);
+      tones[x] = light[i] + v * (light[i+cols] - light[i]);
+    }
+  }
+
   function paint(s, state) {
     const {width, height, portrait, stride, previous, data, left, top} = s;
     data.fill(0);
     previous.fill(-1);
     const ux = portrait ? .27 / det : 1, uy = portrait ? .963 / det : 0;
     const vx = portrait ? -.963 / .66 / det : 0, vy = portrait ? .27 / .66 / det : 2;
+    const dx = stride * ux, dy = stride * uy, invStride = 1 / stride;
     // Traverse from far to near and fill vertical spans between samples.
     // Extend the sweep beyond the viewport so high ridges never pop in
     // at the lower edge of the camera when it follows a soldier.
@@ -121,18 +135,38 @@ const Terrain = (() => {
     for (let y = Math.floor(minH / stride); y < last; y++) {
       const py = top + y * stride;
       let wx = left * ux + py * vx, wy = left * uy + py * vy;
-      for (let x = 0; x < width; x++, wx += stride * ux, wy += stride * uy) {
-        const edge = Math.min((1199 - Math.abs(wx)) / 245, (899 - Math.abs(wy)) / 325);
-        if (edge <= 0) continue;
-        const gx = wx / step + 80, gy = wy / step + 60;
-        const i = (gy | 0) * cols + (gx | 0);
-        const u = gx - (gx | 0), v = gy - (gy | 0);
-        const h = sample(state, base + i, u, v);
-        const screen = Math.round(y - h / stride);
+      // Clip the scanline against the bed, especially the empty corners
+      // beyond the rotated map on a phone.
+      let first = Math.max(0, Math.floor((-1199 - wx) / dx) + 1);
+      let end = Math.min(width, Math.ceil((1199 - wx) / dx));
+      if (portrait) {
+        first = Math.max(first, Math.floor((-899 - wy) / dy) + 1);
+        end = Math.min(end, Math.ceil((899 - wy) / dy));
+      } else {
+        if (Math.abs(wy) >= 899) continue;
+        scanline(state, wy);
+      }
+      wx += first * dx;
+      wy += first * dy;
+      const ripple = (py & 511) * 512;
+      for (let x = first; x < end; x++, wx += dx, wy += dy) {
+        const gx = wx / step + 80, col = gx | 0, u = gx - col;
+        let h, brightness;
+        if (portrait) {
+          const gy = wy / step + 60, v = gy - (gy | 0);
+          const i = (gy | 0) * cols + col;
+          h = sample(state, base + i, u, v);
+          brightness = sample(light, i, u, v);
+        } else {
+          h = levels[col] + u * (levels[col+1] - levels[col]);
+          brightness = tones[col] + u * (tones[col+1] - tones[col]);
+        }
+        const screen = Math.floor(y + .5 - h * invStride);
         const from = Math.max(0, previous[x] < 0 ? screen : Math.min(screen, previous[x] + 1));
         previous[x] = screen;
         if (screen < 0 || from >= height) continue;
-        const tone = sample(light, i, u, v) + texture[(py & 511)*512 + ((left+x*stride) & 511)];
+        const tone = brightness + texture[ripple + ((left+x*stride) & 511)];
+        const edge = Math.min((1199 - Math.abs(wx)) / 245, (899 - Math.abs(wy)) / 325);
         const alpha = edge >= 1 ? 255 : 255 * edge * edge * (3 - 2 * edge);
         const ink = (alpha << 24) | colors[Math.max(0, Math.min(colors.length - 1, tone | 0))];
         for (let row = from; row <= screen && row < height; row++) data[row * width + x] = ink;
@@ -149,8 +183,8 @@ const Terrain = (() => {
     // A small overscan border lets the camera pan independently of the
     // 10 Hz simulation. Distant views render fewer samples per world unit.
     const stride = Math.max(1, Math.ceil(Math.sqrt(width * height / 255000)));
-    const w = Math.ceil(width / stride / 80) * 80 + 80;
-    const h = Math.ceil(height / stride / 64) * 64 + 64;
+    const w = Math.ceil(width / stride / 32) * 32 + 32;
+    const h = Math.ceil(height / stride / 32) * 32 + 32;
     if (!surface || surface.width !== w || surface.height !== h ||
         surface.stride !== stride || surface.portrait !== portrait) {
       surface = prepare(w, h, stride, portrait);

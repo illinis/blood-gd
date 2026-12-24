@@ -25,75 +25,122 @@ const Weather = (() => {
     }
   }
 
-  function noise(x, y) {
-    const i = Math.floor(x), j = Math.floor(y), a = i & 511, b = (i+1) & 511;
-    const c = (j & 511)*512, d = ((j+1) & 511)*512;
-    const p = tile[c+a] + (x-i)*(tile[c+b] - tile[c+a]);
-    const q = tile[d+a] + (x-i)*(tile[d+b] - tile[d+a]);
-    return p + (y-j)*(q-p);
+  // The same sampler runs on the main thread for the initial view and in a
+  // worker for animation. Sharing the same noise tile preserves the pattern.
+  function cloudField(tile) {
+    function noise(x, y) {
+      const i = Math.floor(x), j = Math.floor(y), a = i & 511, b = (i+1) & 511;
+      const c = (j & 511)*512, d = ((j+1) & 511)*512;
+      const p = tile[c+a] + (x-i)*(tile[c+b] - tile[c+a]);
+      const q = tile[d+a] + (x-i)*(tile[d+b] - tile[d+a]);
+      return p + (y-j)*(q-p);
+    }
+
+    const sat = a => Math.min(1, Math.max(0, a));
+    let density, streak, pixels;
+
+    function clouds(width, height, wind, darkness, strength, panX, panY) {
+      // Limit the cost even on ultra-wide monitors; upsample in the same
+      // pixel-art style as the battlefield when compositing the atmosphere.
+      const scale = Math.min(1, 192 / Math.sqrt(width * height));
+      const w = Math.ceil(scale * width), h = Math.ceil(scale * height);
+      if (!pixels || pixels.width !== w || pixels.height !== h) {
+        pixels = new ImageData(w, h);
+        density = new Float32Array(w*h);
+        streak = new Float32Array(w*h);
+      }
+      const bytes = pixels.data;
+      const daylight = 1 - darkness;
+      for (let y = 0, p = 0; y < h; y++) {
+        const v = y - h*.5;
+        for (let x = 0; x < w; x++, p++) {
+          const u = x - w*.5;
+          // Distant air, the rolling front and low scouring winds. Displace
+          // the face of the front with a slower, coarser field of eddies.
+          const a = u - wind*41 - panX*.095;
+          const b = v + wind*5 - panY*.095;
+          const curl = noise(a*.82, b*.95);
+          const bank = noise(a + curl*19 - wind*7, b*1.35 + curl*26 - wind*4);
+          const billow = noise(a*2.2 + curl*25 + wind*11, b*2.7 + bank*22);
+          const front = Math.sin((a+b*.32)*.019 + 1.8*curl);
+          const body = .29 + .40*front + .37*curl + .55*bank + .33*billow;
+          density[p] = sat(body);
+          const nearX = u - wind*117 - panX*.23;
+          const nearY = v + u*.115 - panY*.23 - panX*.026;
+          const wake = noise(nearX*.58, nearY*2.1 + wind*2.4);
+          const grit = noise(nearX, nearY*8 + wake*24);
+          streak[p] = sat(wake*.69 + grit*.44 + .04);
+        }
+      }
+
+      // Read the optical density toward the sun. Lit leading edges and
+      // self-shadowed interiors give advancing columns a sense of volume.
+      for (let y = 0, p = 0; y < h; y++) {
+        const dy = y/h - .5;
+        for (let x = 0; x < w; x++, p++) {
+          const dx = x/w - .5;
+          const body = density[p], spark = streak[p];
+          const near = density[Math.max(0,y-3)*w+Math.max(0,x-5)];
+          const far = density[Math.max(0,y-9)*w+Math.max(0,x-16)];
+          const light = sat(.67 + .19*body - .48*near - .32*far + spark*.78);
+          const rim = sat((dx*dx + dy*dy)*3.65);
+          const opacity = .09 + body*(.54 + .27*rim) + spark*.32 + rim*.062;
+          bytes[p*4]   = 19 + light*69 + daylight*(96 + light*73);
+          bytes[p*4+1] = 22 + light*75 + daylight*(54 + light*68);
+          bytes[p*4+2] = 37 + light*86 + daylight*(6 + light*48);
+          bytes[p*4+3] = 255 * strength * Math.min(.86, opacity);
+        }
+      }
+      return pixels;
+    }
+    return {clouds, noise, sat};
   }
 
+  const {clouds, noise, sat} = cloudField(tile);
   const fog = document.createElement('canvas');
   const brush = fog.getContext('2d');
-  const sat = a => Math.min(1, Math.max(0, a));
-  let density, streak, pixels, lastCloudTime = -Infinity, lastX, lastY, lastDark, lastStrength, lastWidth, lastHeight;
+  let lastCloudTime = -Infinity, lastX, lastY, lastDark, lastStrength, lastWidth, lastHeight;
+  let lastSeed, lastFrozen, pending = false, discard = false;
 
-  function clouds(width, height, wind, darkness, strength, panX, panY) {
-    // Limit the cost even on ultra-wide monitors; upsample in the same
-    // pixel-art style as the battlefield when compositing the atmosphere.
-    const scale = Math.min(1, 192 / Math.sqrt(width * height));
-    const w = Math.ceil(scale * width), h = Math.ceil(scale * height);
-    if (fog.width !== w || fog.height !== h || !pixels) {
-      fog.width = w;
-      fog.height = h;
-      pixels = brush.createImageData(w, h);
-      density = new Float32Array(w*h);
-      streak = new Float32Array(w*h);
-    }
-    const bytes = pixels.data;
-    const daylight = 1 - darkness;
-    for (let y = 0, p = 0; y < h; y++) {
-      const v = y - h*.5;
-      for (let x = 0; x < w; x++, p++) {
-        const u = x - w*.5;
-        // Distant air, the rolling front and low scouring winds. Displace
-        // the face of the front with a slower, coarser field of eddies.
-        const a = u - wind*41 - panX*.095;
-        const b = v + wind*5 - panY*.095;
-        const curl = noise(a*.82, b*.95);
-        const bank = noise(a + curl*19 - wind*7, b*1.35 + curl*26 - wind*4);
-        const billow = noise(a*2.2 + curl*25 + wind*11, b*2.7 + bank*22);
-        const front = Math.sin((a+b*.32)*.019 + 1.8*curl);
-        const body = .29 + .40*front + .37*curl + .55*bank + .33*billow;
-        density[p] = sat(body);
-        const nearX = u - wind*117 - panX*.23;
-        const nearY = v + u*.115 - panY*.23 - panX*.026;
-        const wake = noise(nearX*.58, nearY*2.1 + wind*2.4);
-        const grit = noise(nearX, nearY*8 + wake*24);
-        streak[p] = sat(wake*.69 + grit*.44 + .04);
-      }
-    }
-
-    // Read the optical density toward the sun. Lit leading edges and
-    // self-shadowed interiors give advancing columns a sense of volume.
-    for (let y = 0, p = 0; y < h; y++) {
-      const dy = y/h - .5;
-      for (let x = 0; x < w; x++, p++) {
-        const dx = x/w - .5;
-        const body = density[p], spark = streak[p];
-        const near = density[Math.max(0,y-3)*w+Math.max(0,x-5)];
-        const far = density[Math.max(0,y-9)*w+Math.max(0,x-16)];
-        const light = sat(.67 + .19*body - .48*near - .32*far + spark*.78);
-        const rim = sat((dx*dx + dy*dy)*3.65);
-        const opacity = .09 + body*(.54 + .27*rim) + spark*.32 + rim*.062;
-        bytes[p*4]   = 19 + light*69 + daylight*(96 + light*73);
-        bytes[p*4+1] = 22 + light*75 + daylight*(54 + light*68);
-        bytes[p*4+2] = 37 + light*86 + daylight*(6 + light*48);
-        bytes[p*4+3] = 255 * strength * Math.min(.86, opacity);
-      }
-    }
+  function display(pixels) {
+    if (fog.width !== pixels.width) fog.width = pixels.width;
+    if (fog.height !== pixels.height) fog.height = pixels.height;
     brush.putImageData(pixels, 0, 0);
   }
+
+  // A Blob keeps the game usable from file://. Browsers that disallow
+  // workers retain the regular synchronous renderer.
+  function startWorker() {
+    if (typeof Worker !== 'function') return null;
+    let url;
+    try {
+      const source = cloudField.toString() + `
+        let field;
+        onmessage = ({data}) => {
+          if (!field) field = cloudField(data);
+          else postMessage(field.clouds(...data));
+        };`;
+      url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+      const worker = new Worker(url);
+      worker.onmessage = ({data}) => {
+        pending = false;
+        if (!discard) display(data);
+      };
+      worker.onerror = () => {
+        worker.terminate();
+        painter = null;
+        pending = false;
+        lastCloudTime = -Infinity;
+      };
+      worker.postMessage(tile);
+      return worker;
+    } catch {
+      return null;
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+    }
+  }
+  let painter = startWorker();
 
   // Drifting sheets of coarse and fine sand at the full weather resolution.
   // Paint each tile once. Offsetting the layers at different rates gives the
@@ -150,9 +197,24 @@ const Weather = (() => {
       ctx.scale(-1, 1);
       panX = -panX;
     }
-    if (Math.abs(t - lastCloudTime) >= 1/32 || lastX !== panX || lastY !== panY ||
-        lastWidth !== w || lastHeight !== h || (lastCloudTime===t && (lastDark !== darkness || lastStrength !== intensity))) {
-      clouds(w, h, wind, darkness, intensity, panX, panY);
+    // Never queue an animation backlog. New views and the first frozen frame
+    // are rendered immediately, discarding any old image still in flight.
+    const frozen = reducedMotion || phase==='paused' || dialogs.some(d=>d.open);
+    const changed = lastSeed !== state[24] || lastWidth !== w || lastHeight !== h || frozen !== lastFrozen;
+    const update = Math.abs(t - lastCloudTime) >= 1/32 || lastX !== panX || lastY !== panY ||
+      (lastCloudTime===t && (lastDark !== darkness || lastStrength !== intensity));
+    if (changed || (update && (!pending || frozen))) {
+      const args = [w, h, wind, darkness, intensity, panX, panY];
+      if (painter && !changed && !frozen) {
+        pending = true;
+        discard = false;
+        painter.postMessage(args);
+      } else {
+        discard = pending;
+        display(clouds(...args));
+      }
+      lastSeed = state[24];
+      lastFrozen = frozen;
       lastCloudTime = t;
       lastDark = darkness;
       lastStrength = intensity;

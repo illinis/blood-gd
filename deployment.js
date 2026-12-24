@@ -202,12 +202,18 @@ function restorePositions() {
 function anchorFlags() {
   if(phase!=='setup') return;
   flags.forEach((flag,t)=>{
-    const troops=actors.filter(a=>a.side===t);
-    if(!troops.length) return;
-    const points=troops.map(a=>screenAt(a.x,a.y));
     const sign=t?1:-1;
-    flag.u=sign*(Math.max(...points.map(p=>sign*(p[0]-cx)))+22);
-    flag.v=points.reduce((sum,p)=>sum+p[1]-cy,0)/troops.length-25;
+    let edge=-Infinity,sum=0,count=0;
+    for(const a of actors) {
+      if(a.side!==t) continue;
+      const [x,y]=screenAt(a.x,a.y);
+      edge=Math.max(edge,sign*(x-cx));
+      sum+=y-cy;
+      count++;
+    }
+    if(!count) return;
+    flag.u=sign*(edge+22);
+    flag.v=sum/count-25;
   });
   positionFlags();
 }
@@ -217,24 +223,38 @@ function positionFlags() {
 }
 
 // World-space bounds and collision checks are shared between both cameras.
-function constrain(list,dx,dy) {
+function movementBounds(list) {
   const side=list[0].side;
-  const xs=list.map(a=>a.x), ys=list.map(a=>a.y);
-  return {
-    x:clamp(dx,(side?22:-fieldX)-Math.min(...xs),(side?fieldX:-22)-Math.max(...xs)),
-    y:clamp(dy,-fieldY-Math.min(...ys),fieldY-Math.max(...ys))
-  };
+  let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+  for(const a of list) {
+    left=Math.min(left,a.x);
+    right=Math.max(right,a.x);
+    top=Math.min(top,a.y);
+    bottom=Math.max(bottom,a.y);
+  }
+  return (dx,dy)=>({
+    x:clamp(dx,(side?22:-fieldX)-left,(side?fieldX:-22)-right),
+    y:clamp(dy,-fieldY-top,fieldY-bottom)
+  });
 }
 
 function freeOffset(list,others,dx,dy) {
-  const desired=constrain(list,dx,dy);
-  const fits=p=>list.every(a=>others.every(b=>
-    (a.x+p.x-b.x)**2+(a.y+p.y-b.y)**2>=17**2));
+  const constrain=movementBounds(list);
+  const desired=constrain(dx,dy);
+  function fits(p) {
+    for(const a of list) {
+      const x=a.x+p.x,y=a.y+p.y;
+      for(const b of others) {
+        if(Math.abs(x-b.x)<17 && (x-b.x)**2+(y-b.y)**2<17**2) return false;
+      }
+    }
+    return true;
+  }
   if(fits(desired)) return desired;
   for(let r=6;r<=(list.length===1?180:42);r+=6) {
     for(let n=0;n<16;n++) {
       const angle=n*Math.PI/8;
-      const p=constrain(list,desired.x+r*Math.cos(angle),desired.y+r*Math.sin(angle));
+      const p=constrain(desired.x+r*Math.cos(angle),desired.y+r*Math.sin(angle));
       if(fits(p)) return p;
     }
   }
@@ -272,7 +292,8 @@ function finishMove(dx,dy,post=0) {
     dx=state[post+1]-selection[0].x;
     dy=state[post+2]-selection[0].y;
   }
-  const others=actors.filter(a=>a.side===selection[0].side && !selection.includes(a));
+  const moving=new Set(selection);
+  const others=actors.filter(a=>a.side===selection[0].side && !moving.has(a));
   const offset=freeOffset(selection,others,dx,dy);
   if(offset) {
     for(const a of selection) {
@@ -287,10 +308,15 @@ function finishMove(dx,dy,post=0) {
   clearSelection();
 }
 
-function point(e) {
+function screenPoint(e) {
   const bounds=canvas.getBoundingClientRect();
   const sx=(e.clientX-bounds.left)*canvas.width/bounds.width;
   const sy=(e.clientY-bounds.top)*canvas.height/bounds.height;
+  return {sx,sy};
+}
+
+function point(e) {
+  const {sx,sy}=screenPoint(e);
   return unproject(sx,sy);
 }
 
@@ -328,12 +354,13 @@ function beginMove(e) {
   if(!hit.length) return;
   if(!selection.length) select(hit);
   canvas.setPointerCapture(e.pointerId);
-  drag={p,id:e.pointerId,moved:false,initial:selection.map(a=>({actor:a,x:a.x,y:a.y,side:a.side}))};
+  drag={p,id:e.pointerId,moved:false,constrain:movementBounds(selection),
+    initial:selection.map(a=>({actor:a,x:a.x,y:a.y,side:a.side}))};
 }
 
 function previewMove(e) {
   if(phase!=='setup') return;
-  const p=point(e);
+  const p=drag || building?point(e):screenPoint(e);
   if(building) { previewWork(p); return; }
   if(selection.length===1) {
     const post=shelterDrop(p);
@@ -350,7 +377,7 @@ function previewMove(e) {
   if(!drag.moved && Math.hypot(p.sx-drag.p.sx,p.sy-drag.p.sy)<2) return;
   drag.moved=true;
   canvas.style.cursor='grabbing';
-  const offset=constrain(drag.initial,p.x-drag.p.x,p.y-drag.p.y);
+  const offset=drag.constrain(p.x-drag.p.x,p.y-drag.p.y);
   for(const {actor,x,y} of drag.initial) {
     actor.shelter=0;
     coord(actor,x+offset.x,y+offset.y);

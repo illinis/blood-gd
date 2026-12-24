@@ -207,37 +207,49 @@ priv fn strike(mut s: [f32], i: u64, target: u64) {
 // The 24 × 12 playable sectors are padded by one empty cell on each side.
 // Every neighbor within 80 units (collision, torchlight, morale shock) is
 // therefore in the surrounding 3 × 3 block, even on the edge of the map.
-priv fn sector(x: f32, y: f32) -> u64 {
-    ((y + 560.0f32) / 80.0f32).to_u64() * 26 + ((x + 1040.0f32) / 80.0f32).to_u64()
-}
+priv fn sector_column(x: f32) -> u64 { ((x + 1040.0f32) / 80.0f32).to_u64() }
+priv fn sector_row(y: f32) -> u64 { ((y + 560.0f32) / 80.0f32).to_u64() * 26 }
+priv fn sector(x: f32, y: f32) -> u64 { sector_row(y) + sector_column(x) }
 
 // Far from the front, squads in a sector share a report of the nearest
 // enemy position. Cache the result only until the next movement snapshot.
-priv fn report(s: [f32], cell: u64, side: u64, mut reports: [u32]) -> u64 {
+priv fn report(s: [f32], cell: u64, side: u64, mut reports: [u32], columns: [u32], next: [u32]) -> u64 {
     let index = side * 364 + cell
     if reports[index] > 0 { return reports[index].to_u64() - 1 }
     let x = (cell % 26).to_f32() * 80.0f32 - 1000.0f32
     let y = (cell / 26).to_f32() * 80.0f32 - 520.0f32
     let nearest = 5000000.0f32
     let foe = 0u64
-    let start = if side == 0 { s[32].to_u64() } else { 0u64 }
-    let end = if side == 0 { s[25].to_u64() } else { s[32].to_u64() }
-    for j in start..end {
-        let k = slot(j)
-        if s[k + 2] <= 0.0 { continue }
-        let dx = x - s[k]
-        let dy = y - s[k + 1]
-        let d2 = dx * dx + dy * dy
-        if d2 < nearest {
-            nearest = d2
-            foe = j
+    // Sweep enemy columns from the front back towards their deployment edge.
+    // Equal distances resolve to the first roster entry just as in a full scan.
+    let base = (1 - side) * 26
+    for col in 1..25u64 {
+        let c = if side == 0 { col } else { 25 - col }
+        let link = columns[base + c]
+        if link == 0 { continue }
+        // The near edge bounds the whole column. Allow for f32 rounding
+        // at sector boundaries, and keep checking columns after a flank.
+        let min_dx = std.f32.abs(x - (c.to_f32() * 80.0f32 - 1000.0f32)) - 40.01f32
+        if min_dx > 0.0 && min_dx * min_dx > nearest { continue }
+        while link != 0 {
+            let j = link.to_u64() - 1
+            link = next[j]
+            let k = slot(j)
+            let dx = x - s[k]
+            let dy = y - s[k + 1]
+            let d2 = dx * dx + dy * dy
+            if d2 < nearest || (d2 == nearest && j < foe) {
+                nearest = d2
+                foe = j
+            }
         }
     }
     reports[index] = (foe + 1).to_u32()
     foe
 }
 
-priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32], mut reports: [u32], mut routes: [u32]) {
+priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
+    mut reports: [u32], columns: [u32], next: [u32], mut routes: [u32]) {
     let i = slot(j)
     // An arrow already in flight can land after the archer falls.
     if s[i + 11] > 0.0 && s[26] - s[i + 8] >= 10.0 {
@@ -273,13 +285,24 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     let x = s[i]
     let y = s[i + 1]
     let cell = sector(x, y)
+    // Ordinary allies only matter within 25 units. Medics and bearers
+    // also need distant patients and escorts. They scan every list in full.
+    let near_left = sector_column(x - 25.01f32)
+    let near_right = sector_column(x + 25.01f32)
+    let near_top = sector_row(y - 25.01f32)
+    let near_bottom = sector_row(y + 25.01f32) + 26
+    let friendly = if kind == 12 || triage { 0u32 } else { team.to_u32() + 1u32 }
     for row in 0..3u64 {
         let left = cell - 27 + row * 26
         for col in left..left+3 {
-            let link = heads[col]
+            if heads[col] == 0 { continue }
+            let special = heads[728 + col] == friendly &&
+                (col < near_top || col >= near_bottom || col % 26 < near_left || col % 26 > near_right)
+            let link = if special { heads[364 + col] } else { heads[col] }
+            let offset = if special { 1000u64 } else { 0u64 }
             while link != 0 {
                 let index = link.to_u64() - 1
-                link = links[index]
+                link = links[offset + index]
                 let k = slot(index)
                 let dx = x - s[k]
                 let dy = y - s[k + 1]
@@ -362,7 +385,7 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
         }
     }
     if nearest > 6400.0 {
-        let distant = report(s, cell, team, mut reports)
+        let distant = report(s, cell, team, mut reports, columns, next)
         let dx = x - s[slot(distant)]
         let dy = y - s[slot(distant) + 1]
         let d2 = dx * dx + dy * dy
@@ -483,11 +506,15 @@ priv fn advance(mut s: [f32]) {
     let n = s[25].to_u64()
     climate(mut s)
     if s[33] == 1.0 && s[26].to_u64() % 3 == 0 { shift_sand(mut s) }
-    // One-based links allow zero-filled heads for vacant sectors. Include a
-    // casualty for one extra tick so witnesses react once to each death.
-    let heads = [0u32; 364]
-    let links = [0u32; 1000]
+    // Each sector has a full list (0), an influence list (364), and a
+    // bit mask of the teams present (728). Both lists keep descending IDs
+    // so filtering preserves the order of accumulated forces and shock.
+    let heads = [0u32; 1092]
+    let links = [0u32; 2000]
     let reports = [0u32; 728]
+    // Separate columns for the two armies, containing only living targets.
+    let columns = [0u32; 52]
+    let next = [0u32; 1000]
     let routes = [0u32; 100]
     occupy(mut s)
     for j in 0..n {
@@ -497,12 +524,23 @@ priv fn advance(mut s: [f32]) {
         let cell = sector(s[i], s[i + 1])
         links[j] = heads[cell]
         heads[cell] = (j + 1).to_u32()
+        // Keep casualties for one tick so witnesses react once to each death.
+        heads[728 + cell] = heads[728 + cell] | (1u32 + s[i + 4].to_u32())
+        if s[i + 5] == 17.0 || s[i + 5] == 12.0 || s[i + 16] != 0.0 {
+            links[1000 + j] = heads[364 + cell]
+            heads[364 + cell] = (j + 1).to_u32()
+        }
+        if s[i + 2] > 0.0 {
+            let col = s[i + 4].to_u64() * 26 + cell % 26
+            next[j] = columns[col]
+            columns[col] = (j + 1).to_u32()
+        }
     }
     ordnance_tick(mut s)
     // Plan from one common snapshot. Seeing the other side's movement first
     // would give the second team an advantage when checking attack range.
     let motion = [0.0f32; 2000]
-    for j in 0..n { act(mut s, j, mut motion, heads, links, mut reports, mut routes) }
+    for j in 0..n { act(mut s, j, mut motion, heads, links, mut reports, columns, next, mut routes) }
     // Resolve movement and damage together so fatal attacks can yield a draw.
     for j in 0..n {
         let i = slot(j)

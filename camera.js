@@ -35,6 +35,7 @@ const Camera=(()=>{
       canvas.width=width;
       canvas.height=height;
       ctx.imageSmoothingEnabled=false;
+      lastView={};
     }
     const [out,into]=buttons();
     out.disabled=scale<=minScale;
@@ -80,8 +81,12 @@ const Camera=(()=>{
       Math.min(innerWidth/(portrait?1570:2150),(bottom-top)/(portrait?1530:710)));
     maxScale=Math.max(4,Math.min(9,Math.min(innerWidth,innerHeight)/105));
     const ratio=Math.min(1,1050/innerWidth,860/innerHeight);
-    fieldWeather.width=Math.round(innerWidth*ratio);
-    fieldWeather.height=Math.round(innerHeight*ratio);
+    const w=Math.round(innerWidth*ratio),h=Math.round(innerHeight*ratio);
+    if(fieldWeather.width!==w || fieldWeather.height!==h) {
+      fieldWeather.width=w;
+      fieldWeather.height=h;
+      lastView={};
+    }
     // A first layout precedes the initial fit.
     cx??=0;
     cy??=0;
@@ -103,7 +108,7 @@ const Camera=(()=>{
   }
 
   function follow(e) {
-    const [unit]=pick(point(e),false);
+    const [unit]=pick(screenPoint(e),false);
     target=unit===target?null:unit;
     if(!target) return;
     auto=false;
@@ -120,7 +125,7 @@ const Camera=(()=>{
       pan=null;
       target=null;
     } else if(touches.size<2) {
-      if(phase==='setup' && e.button===0 && (building || selection.length || pick(point(e),false).length)) return;
+      if(phase==='setup' && e.button===0 && (building || selection.length || pick(screenPoint(e),false).length)) return;
       pan={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};
     }
     canvas.setPointerCapture(e.pointerId);
@@ -154,7 +159,7 @@ const Camera=(()=>{
       y-=dy/scale;
       center();
     } else if(phase!=='setup' && e.pointerType==='mouse') {
-      canvas.style.cursor=pick(point(e),false).length?'pointer':'';
+      canvas.style.cursor=pick(screenPoint(e),false).length?'pointer':'';
     }
   }
 

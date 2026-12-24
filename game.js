@@ -45,6 +45,9 @@ let api, ptr, state, phase='setup', speed=1, elapsed=0, lastTime=0;
 let cx, cy, portrait, displayTime=0, sounds=false, audio;
 let endTime=0;
 const dust = [], actors = [];
+const lunges=new Set([0,2,7,10,13,15]);
+const ranged=new Set([1,3,4,5,6,8,9,11,14,16,17,19]);
+const tracerKinds=new Set([3,5,6,8,11,14,16,17,19]);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function loadBattle() {
@@ -90,6 +93,8 @@ function deploy() {
   Front.reset();
   setPhase('setup');
   Camera.fit();
+  // A pointer event can arrive after reset but before the first paint.
+  projectActors(canvas.width,canvas.height,0);
 }
 
 function readShelter(a) {
@@ -106,6 +111,7 @@ function previewShelters() {
 function setPhase(next) {
   const wasDeploying=phase==='setup';
   phase=next;
+  lastView={};
   const locked=phase!=='setup';
   $('#map').disabled=locked;
   if(locked) stopBuilding();
@@ -175,7 +181,6 @@ function finish(result) {
 }
 
 function step() {
-  const before=state[27]+state[28];
   const result=simulate(1), tick=state[26];
   Ordnance.step(tick);
   let hit=false, shot=false;
@@ -196,7 +201,7 @@ function step() {
       }
     }
     if (state[i+2]<=0) continue;
-    if (state[i+8]===tick && [1,3,4,5,6,8,9,11,14,16,17,19].includes(kind)) {
+    if (state[i+8]===tick && ranged.has(kind)) {
       shot=true;
       actor.aim=state[i+7];
     }
@@ -217,10 +222,10 @@ function step() {
     tone(94,.1,.05); tone(710+(tick%7)*101,.065,.024,'square');
   }
   if (shot && tick%3===0) tone(985,.1,.018);
-  while(dust.length && tick-dust[0].t>13) dust.shift();
+  let expired=0;
+  while(expired<dust.length && tick-dust[expired].t>13) expired++;
+  if(expired) dust.splice(0,expired);
   if (result) finish(result);
-  else if (before!==state[27]+state[28] || tick%rate===0) updateHUD();
-  else if(tick%3===0) updateSky();
 }
 
 // Turn the camera around the ground plane in portrait mode. Both armies
@@ -237,19 +242,21 @@ function arrow(actor,tick) {
   const dx=target.sx-sx, dy=target.sy-10-sy;
   const p=(tick-state[i+8])/10;
   const arc=kind===4?24:100;
-  const angle=Math.atan2(dy-arc*(1-2*p),dx);
   const ax=sx+dx*p, ay=sy+dy*p-arc*p*(1-p);
+  if(ax< -16 || ay< -16 || ax>canvas.width+16 || ay>canvas.height+16) return;
+  const angle=Math.atan2(dy-arc*(1-2*p),dx);
+  const c=Math.cos(angle),s=Math.sin(angle);
   if(kind===9) {
     for(let n=5;n>=0;n--) {
       const d=n<2?4:2;
       ctx.fillStyle=n===0?'#fff6ae':n<3?'#fd9524':'#cc3821';
-      ctx.fillRect(Math.round(ax-Math.cos(angle)*n*2),Math.round(ay-Math.sin(angle)*n*2),d,d);
+      ctx.fillRect(Math.round(ax-c*n*2),Math.round(ay-s*n*2),d,d);
     }
     return;
   }
   for(let n=-6;n<=1;n++){
     ctx.fillStyle=n===1?'#fff5cc':n===0?'#413744':n<=-5?'#ffce75':'#4a271d';
-    ctx.fillRect(Math.round(ax+Math.cos(angle)*n),Math.round(ay+Math.sin(angle)*n),2,2);
+    ctx.fillRect(Math.round(ax+c*n),Math.round(ay+s*n),2,2);
   }
 }
 
@@ -257,9 +264,11 @@ function tracer(a,tick) {
   if(a.aim===undefined || state[a.i+11]) return;
   const age=tick-state[a.i+8], magic=a.kind===6;
   const rail=a.kind===14, pulse=a.kind===16;
-  if(age>(magic?5:rail?4:2) || ![3,5,6,8,11,14,16,17,19].includes(a.kind)) return;
+  if(age>(magic?5:rail?4:2) || !tracerKinds.has(a.kind)) return;
   const target=actors[a.aim];
   if(!target) return;
+  if(Math.max(a.sx,target.sx)<-32 || Math.min(a.sx,target.sx)>canvas.width+32 ||
+     Math.max(a.sy,target.sy)<-32 || Math.min(a.sy,target.sy)>canvas.height+32) return;
   const miss=state[a.i+17]===state[a.i+8];
   const [sx,sy]=a.muzzle || [a.sx+a.dir*10,a.sy-12];
   const dx=target.sx-sx, dy=target.sy-sy-10+(miss?24:0);
@@ -326,6 +335,46 @@ function shadowStamp(half) {
 }
 const smallShadow=shadowStamp(10),largeShadow=shadowStamp(14);
 
+// Sort by integer screen row, preserving roster order within each row.
+// Keep distant endpoints projected for projectiles crossing the viewport.
+const margin=190;
+const visibleActors=[],sorted=[];
+let rows=new Uint16Array(0);
+function projectActors(width,height,fxTick) {
+  const rowCount=height+2*margin+1;
+  if(rows.length<rowCount) rows=new Uint16Array(rowCount);
+  else rows.fill(0,0,rowCount);
+  let count=0;
+  for(const a of actors) {
+    const [dx,dy]=project(a.dx??(a.side?-10:10),a.dy??0);
+    if(Math.abs(dx)>1) a.dir=Math.sign(dx);
+    a.view=Math.abs(dy)>Math.abs(dx)*.61?Math.sign(dy):0;
+    // Garrisoned troops are drawn by Scenery. Keep their projected window
+    // for picking, incoming fire and tracking, as well as their ground position.
+    a.muzzle=Scenery.windowAt(a);
+    if(a.muzzle) {
+      a.sx=a.muzzle[0]-8*a.dir;
+      a.sy=a.muzzle[1]+8;
+      continue;
+    }
+    const [x,y]=blastPosition(a,fxTick);
+    a.sx=Math.round(x);
+    a.sy=Math.round(y);
+    if(state[a.i+2]<=0 || airborne(a,fxTick) || a.sx< -margin || a.sx>width+margin ||
+       a.sy< -margin || a.sy>height+margin) continue;
+    rows[a.sy+margin]++;
+    visibleActors[count++]=a;
+  }
+  visibleActors.length=count;
+  for(let i=1;i<rowCount;i++) rows[i]+=rows[i-1];
+  for(let i=count-1;i>=0;i--) {
+    const a=visibleActors[i];
+    sorted[--rows[a.sy+margin]]=a;
+  }
+  sorted.length=count;
+  return sorted;
+}
+
 function draw() {
   const tick=state[26];
   // Settle the last volley while leaving the simulation and all casualties frozen.
@@ -335,24 +384,8 @@ function draw() {
   if(snow) Front.snow(ctx,cx,cy,portrait);
   if(state[33]) Terrain.draw(ctx,state,cx,cy,portrait);
   Front.tracks(ctx,snow,portrait);
-  for (const a of actors) {
-    const [dx,dy]=project(a.dx??(a.side?-10:10),a.dy??0);
-    if (Math.abs(dx)>1) a.dir=Math.sign(dx);
-    a.view=Math.abs(dy)>Math.abs(dx)*.61?Math.sign(dy):0;
-    // Use the occupied window for picking, incoming fire and tracking.
-    // The character's ground position stays in Blood for movement and cover.
-    a.muzzle=Scenery.windowAt(a);
-    if(a.muzzle) {
-      a.sx=a.muzzle[0]-8*a.dir;
-      a.sy=a.muzzle[1]+8;
-    } else {
-      const [x,y]=blastPosition(a,fxTick);
-      a.sx=Math.round(x);
-      a.sy=Math.round(y);
-    }
-  }
-  const live=actors.filter(a=>state[a.i+2]>0 && !a.muzzle && !airborne(a,fxTick) &&
-    a.sx>=-140 && a.sx<=canvas.width+140 && a.sy>=-140 && a.sy<=canvas.height+140).sort((a,b)=>a.sy-b.sy);
+  const {width,height}=canvas;
+  const live=projectActors(width,height,fxTick);
   Ordnance.ground(ctx,fxTick);
   Cover.draw(ctx,state,screenAt,ghost?.type===3?null:ghost);
   if(state[33] || snow) Scenery.draw(ctx,state,snow,portrait,fxTick,live);
@@ -368,6 +401,7 @@ function draw() {
   Lighting.ground(ctx);
   for (const a of live) {
     const {sx:x,sy:y}=a;
+    if(x< -16 || y< -5 || x>width+16 || y>height+5) continue;
     const shadow=largeUnit(a.kind)?largeShadow:smallShadow;
     ctx.drawImage(shadow,x-shadow.width/2+1,y-4);
   }
@@ -378,22 +412,28 @@ function draw() {
       Art.banner(ctx,x,y,t,clock+t*.1);
     }
   }
+  const tracked=Camera.target;
   for (const a of live) {
     const {i,side,kind,dir,view}=a;
     const {sx:x,sy:y}=a;
+    if(x< -40 || y< -16 || x>width+40 || y>height+52) continue;
     const swing=fxTick-state[i+8], struck=fxTick-state[i+9];
     const crawling=a.status===2, attacking=swing<7 && a.status===0;
     const gait=a.moving && phase!=='finished'?1+Math.floor((tick+i)/(crawling?6:a.status===1?2:4))%4:0;
     const bob=!gait && !crawling && Math.sin(clock*2+i*.37)>.56 ? 1:0;
     const sprite=Troops.pose(side,kind,gait,attacking,view,a.wound,crawling,a.cowering);
-    const jump=attacking && [0,2,7,10,13,15].includes(kind) ? Math.round(Math.sin(swing*.5)*3):0;
-    ctx.setTransform(dir,0,0,1,x+jump*dir,y-bob);
-    const tracked=Camera.target;
+    const jump=attacking && lunges.has(kind) ? Math.round(Math.sin(swing*.5)*3):0;
     // Fade a foreground model only where it would hide the tracked soldier.
     if(tracked && a!==tracked && y>=tracked.sy && y-tracked.sy<20 && Math.abs(x-tracked.sx)<16) ctx.globalAlpha=.36;
     else if (struck<3) ctx.globalAlpha=.62;
-    ctx.drawImage(Lighting.lit(sprite,a),-Troops.origin,-Troops.ground);
-    ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha=1;
+    const model=Lighting.lit(sprite,a);
+    if(dir===1) Troops.draw(ctx,model,x+jump,y-bob);
+    else {
+      ctx.setTransform(-1,0,0,1,x-jump,y-bob);
+      Troops.draw(ctx,model);
+      ctx.resetTransform();
+    }
+    if(tracked || struck<3) ctx.globalAlpha=1;
     const aid=fxTick-state[a.brain+4];
     if(aid>=0 && aid<22 && phase!=='setup') {
       const y0=y-28-Math.floor(aid*.55);
@@ -403,8 +443,10 @@ function draw() {
       ctx.fillRect(x-4,y0-1,9,3);
       ctx.globalAlpha=1;
     }
-    const h=y-(crawling?15:[0,1,3,4,7].includes(kind)?26:34);
-    if(!tracked && (phase==='setup' || phase==='paused')) drawCondition(a,h-1);
+    if(!tracked && (phase==='setup' || phase==='paused')) {
+      const h=y-(crawling?15:[0,1,3,4,7].includes(kind)?26:34);
+      drawCondition(a,h-1);
+    }
   }
   Lighting.glow(ctx);
   drawAirborne(fxTick);
@@ -428,7 +470,7 @@ function draw() {
   }
   for(const a of actors) {
     if(fxTick-state[a.i+8]<10) arrow(a,fxTick);
-    tracer(a,fxTick);
+    if(fxTick-state[a.i+8]<=5) tracer(a,fxTick);
   }
   Ordnance.draw(ctx,fxTick);
   for(const p of dust) {
@@ -438,9 +480,6 @@ function draw() {
     ctx.fillStyle=p.color;
     ctx.fillRect(Math.round(x+dt*p.dx),Math.round(y-11+dt*p.dy+.12*dt*dt),dt<7?2:1,2);
   }
-  if(snow) Weather.snow(fieldWeather,displayTime,reduceMotion,state[36],cx-canvas.width/2,cy-canvas.height/2);
-  else if (!fieldWeather.hidden) Weather.draw(fieldWeather,displayTime,reduceMotion,
-    phase==='setup' ? .65 : state[35],state[36],state[51],cx-canvas.width/2,cy-canvas.height/2);
   // Small drifting pollen motes over the meadow.
   if (!reduceMotion && $('#game').classList.contains('meadow')) for (let n=0;n<26;n++) {
     const a=clock*.53+n*2.3;
@@ -450,21 +489,50 @@ function draw() {
   }
 }
 
+function drawWeather() {
+  if(fieldWeather.hidden) return;
+  if(isWinter()) Weather.snow(fieldWeather,displayTime,reduceMotion,state[36],cx-canvas.width/2,cy-canvas.height/2);
+  else Weather.draw(fieldWeather,displayTime,reduceMotion,
+    phase==='setup' ? .65 : state[35],state[36],state[51],cx-canvas.width/2,cy-canvas.height/2);
+}
+
+// The armies move at 30 Hz. Between ticks only animate the weather layer,
+// unless the player moved the camera or changed the selection or phase.
+let lastView={};
 function frame(now) {
   const dt=Math.min(.125,Math.max(0,(now-lastTime)/1000));
   lastTime=now;
   const blocked=dialogs.some(dialog=>dialog.open);
   if (!blocked && phase!=='paused') displayTime+=dt*(phase==='running'?speed:1);
   if (phase==='running' && !blocked) {
+    const tick=state[26], before=state[27]+state[28];
     elapsed+=dt*speed*rate;
     while (elapsed>=1 && phase==='running') { step(); elapsed--; }
+    // At 4x several ticks can land in the same frame. Only publish the last.
+    if(phase==='running') {
+      if(before!==state[27]+state[28] || Math.floor(tick/rate)!==Math.floor(state[26]/rate)) updateHUD();
+      else if(Math.floor(tick/3)!==Math.floor(state[26]/3)) updateSky();
+    }
   }
   Camera.update(dt);
-  draw();
+  const {width,height}=canvas, target=Camera.target;
+  const tick=phase==='finished'?Math.floor((displayTime-endTime)*rate):state[26];
+  const changed=lastView.cx!==cx || lastView.cy!==cy || lastView.width!==width ||
+    lastView.height!==height || lastView.target!==target || lastView.phase!==phase ||
+    lastView.tick!==tick || lastView.portrait!==portrait || lastView.blocked!==blocked;
+  if(changed || (phase==='setup' && !blocked)) {
+    draw();
+    lastView={cx,cy,width,height,target,phase,tick,portrait,blocked};
+  }
+  if(changed || (!blocked && phase!=='paused' && !reduceMotion)) drawWeather();
   requestAnimationFrame(frame);
 }
 
 function setupControls() {
+  canvas.addEventListener('contextrestored',()=>{
+    ctx.imageSmoothingEnabled=false;
+    lastView={};
+  });
   all('[data-art]').forEach(el=>Art.icon(el,el.dataset.art,+!!el.closest('.red')));
   setupDeployment();
   prepareWorks();

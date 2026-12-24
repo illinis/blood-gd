@@ -125,6 +125,24 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   await key('Space');
   assert.equal(await page.evaluate(() => phase),'paused');
   assert.equal(await page.locator('.order:visible').count(),2);
+  // A paused 1,000-soldier battle should stop painting. The depth order
+  // must still match a stable sort, including when a row has many ties.
+  const frozen = await page.evaluate(async () => {
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    await nextFrame();
+    const painted = ctx.clearRect;
+    let clears = 0;
+    ctx.clearRect = function(...args) { clears++; painted.apply(this,args); };
+    await nextFrame();
+    await nextFrame();
+    delete ctx.clearRect;
+    const expected = actors.filter(a=>state[a.i+2]>0 && !a.muzzle && !airborne(a,state[26]) &&
+      a.sx>=-margin && a.sx<=canvas.width+margin && a.sy>=-margin && a.sy<=canvas.height+margin)
+      .sort((a,b)=>a.sy-b.sy);
+    const order = projectActors(canvas.width,canvas.height,state[26]);
+    return [clears,expected.length===order.length && expected.every((a,i)=>order[i]===a)];
+  });
+  assert.deepEqual(frozen,[0,true]);
   const wide = await width();
   await page.mouse.move(680,380);
   await page.mouse.wheel(0,-220);
@@ -189,16 +207,21 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
       }
       return [blood,other];
     }
+    // Enough casualties to exercise the cached, fully dried layer.
+    roster.fill(0);
+    roster[0]=roster[kindsPerArmy]=500;
+    deploy();
     setPhase('paused');
-    const guard=actors.find(a=>a.kind===0);
-    state[guard.i+10]=1000;
+    for(const a of actors.slice(0,300)) state[a.i+10]=1000;
     step();
     draw();
     const fallen=pigment();
+    const cached=pigment();
     deploy();
-    return [fallen,pigment()];
+    return [fallen,cached,pigment()];
   });
-  assert.ok(marks[0][0]>10 && marks[0][1]>10);
-  assert.deepEqual(marks[1],[0,0]);
+  assert.ok(marks[0][0]>1000 && marks[0][1]>1000);
+  assert.deepEqual(marks[1],marks[0]);
+  assert.deepEqual(marks[2],[0,0]);
   assert.deepEqual(errors,[]);
 });

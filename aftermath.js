@@ -6,6 +6,7 @@ const {rememberInjury,drawAftermath,resetAftermath,airborne,blastPosition,drawAi
   const traces=[], fragments=[], bodies=[];
   const flights=new Set();
   const splashes=new Map();
+  let dried;
   const paints=[
     ['#450e19','#731021','#a81820','#c63d29'],
     ['#390f19','#61101d','#821120','#a42a21'],
@@ -112,31 +113,63 @@ const {rememberInjury,drawAftermath,resetAftermath,airborne,blastPosition,drawAi
     a.status=mode;
   }
 
+  // The oldest, fully darkened marks can be painted just once on level
+  // ground. Cache them in world coordinates so zoom and pan are free.
+  // On shifting sand every mark still follows the current height field.
+  function dryLayer(tick) {
+    if(state[33] || traces.length<256 || tick<traces[0].tick+450) return 0;
+    if(!dried || dried.portrait!==portrait || tick<dried.tick) {
+      const image=document.createElement('canvas');
+      // Enclose all four projected corners plus the largest splash.
+      const w=portrait?fieldX*.27+fieldY*.963:fieldX;
+      const h=portrait?(fieldX*.963+fieldY*.27)*.66:fieldY/2;
+      const x=Math.ceil(w)+36, y=Math.ceil(h)+22;
+      image.width=2*x;
+      image.height=2*y;
+      dried={image,x,y,portrait,g:image.getContext('2d'),end:0};
+    }
+    const {image,x,y,g}=dried;
+    dried.tick=tick;
+    while(dried.end<traces.length && tick-traces[dried.end].tick>=450) {
+      const mark=traces[dried.end++];
+      const [u,v]=project(mark.x,mark.y);
+      const ink=stamp(mark.type,mark.variant,450);
+      g.drawImage(ink,x+Math.round(u)-ink.width/2,y+Math.round(v)-ink.height/2);
+    }
+    ctx.drawImage(image,cx-x,cy-y);
+    return dried.end;
+  }
+
   function drawAftermath(tick) {
     const {width,height}=ctx.canvas;
     const settled=reduceMotion;
     for(const a of flights) if(tick>=a.flight.end+9) flights.delete(a);
-    for(const mark of traces) {
+    for(let i=dryLayer(tick);i<traces.length;i++) {
+      const mark=traces[i];
       if(tick<mark.tick) continue;
       const [x,y]=screenAt(mark.x,mark.y);
       if(x< -36 || y< -22 || x>width+36 || y>height+22) continue;
       const age=tick-mark.tick;
       const image=stamp(mark.type,mark.variant,age);
       const growth=mark.type>=2 && !settled ? Math.min(1,.45+age/36) : 1;
-      const w=Math.round(image.width*growth),h=Math.round(image.height*growth);
-      ctx.drawImage(image,Math.round(x-w/2),Math.round(y-h/2),w,h);
+      if(growth===1) ctx.drawImage(image,Math.round(x)-image.width/2,Math.round(y)-image.height/2);
+      else {
+        const w=Math.round(image.width*growth),h=Math.round(image.height*growth);
+        ctx.drawImage(image,Math.round(x-w/2),Math.round(y-h/2),w,h);
+      }
     }
     for(const {a,dir,sprite} of bodies) {
       if(airborne(a,tick)) continue;
       if(a.sx< -36 || a.sy< -22 || a.sx>width+36 || a.sy>height+22) continue;
       ctx.setTransform(dir,0,0,1,a.sx,a.sy);
-      ctx.drawImage(sprite,-Troops.origin,-Troops.ground);
+      Troops.draw(ctx,sprite);
     }
     ctx.resetTransform();
     for(const f of fragments) {
       const p=settled?1:Math.min(1,(tick-f.tick)/f.duration);
       const [x,y]=screenAt(f.x+f.dx*p,f.y+f.dy*p);
       const h=(f.part===4?19:10)*(1-p)+.42*f.duration*f.duration*p*(1-p);
+      if(x< -12 || y-h< -12 || x>width+12 || y-h>height+12) continue;
       if(p===1) ctx.drawImage(f.sprite,Math.round(x)-8,Math.round(y)-8);
       else {
         const angle=p*Math.PI*2*Math.sign(f.dx), c=Math.cos(angle),s=Math.sin(angle);
@@ -188,7 +221,7 @@ const {rememberInjury,drawAftermath,resetAftermath,airborne,blastPosition,drawAi
         ctx.fillRect(Math.round(u),Math.round(v),n%3===1?2:1,2);
       }
       ctx.setTransform(facing,0,0,1,x,Math.round(y-z));
-      ctx.drawImage(sprite,-Troops.origin,-Troops.ground);
+      Troops.draw(ctx,sprite);
       ctx.resetTransform();
     }
     ctx.restore();
@@ -196,6 +229,7 @@ const {rememberInjury,drawAftermath,resetAftermath,airborne,blastPosition,drawAi
 
   function resetAftermath() {
     flights.clear();
+    dried=null;
     traces.length=fragments.length=bodies.length=0;
   }
   return {rememberInjury,drawAftermath,resetAftermath,airborne,blastPosition,drawAirborne};

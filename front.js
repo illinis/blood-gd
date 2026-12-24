@@ -4,7 +4,8 @@
 // when the phone turns, and the same wheel rut can climb a moving dune.
 const Front=(()=>{
   const tracked=[], trails=[];
-  let oldest=0, wheels, verticalTracks, snowPattern, surfaceCache;
+  let oldest=0, wheels, snowPattern, surfaceCache;
+  const treads=document.createElement('canvas');
   const sat=v=>Math.min(1,Math.max(0,v));
   function noise(seed) {
     return ()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
@@ -72,40 +73,27 @@ const Front=(()=>{
     t=>[85-.56*t+65*Math.sin(t/156+.2),t],
     t=>[t,320+.28*t+55*Math.sin(t/137)]
   ];
-  function point(path,x,y,first) {
-    const [u,v]=project(x,y);
-    const elevation=state[33]?Terrain.height(state,x,y):0;
-    if(first) path.moveTo(u,v-elevation);
-    else path.lineTo(u,v-elevation);
-  }
-
-  function road(ctx,center,main,winter) {
-    const rand=noise(main?124:754), points=[];
+  // The centerline, bends, wear and gaps use fixed seeds. Generate them
+  // once so a moving dune only changes the grade and projected elevation.
+  const roads=[];
+  function survey(center,main,winter) {
+    const rand=noise(main?124:754), points=[], lines=[];
     const width=main?24:15, end=winter?5000:1200;
     for(let t=-end;t<=end;t+=8) {
       const [x,y]=center(t), [x1,y1]=center(t+1);
       const length=Math.hypot(x1-x,y1-y);
-      // Relentless drift buries road sections on the steepest dunes.
-      const grade=winter?0:Math.abs(Terrain.height(state,x,y)-Terrain.height(state,x1,y1));
-      const wear=rand()*.33+Math.sin(t*.041)*.18+Math.cos(t*.017)*.16+grade*.58;
-      points.push({t,x,y,nx:(y1-y)/length,ny:(x-x1)/length,wear});
+      const wear=rand()*.33+Math.sin(t*.041)*.18+Math.cos(t*.017)*.16;
+      points.push({t,x,y,x1,y1,nx:(y1-y)/length,ny:(x-x1)/length,wear,grade:0});
     }
     function line(offset,thickness,ink,dashed=false) {
-      const path=new Path2D();
-      let start=true;
+      const samples=[];
       for(const {t,x,y,nx,ny,wear} of points) {
         const bend=2.2*Math.sin(t*.021+offset*.13)+.79*Math.cos(t*.046);
         const shift=offset+bend+(rand()-.5)*1.25;
-        const gap=wear>rand()*.51+.31;
-        if(!gap) point(path,x+shift*nx,y+shift*ny,start);
-        start=gap;
+        samples.push({x:x+shift*nx,y:y+shift*ny,limit:rand()*.51+.31-wear});
       }
-      ctx.lineWidth=thickness;
-      ctx.strokeStyle=ink;
-      ctx.setLineDash(dashed?[1.1,2.8]:[]);
-      ctx.stroke(path);
+      lines.push({samples,thickness,ink,dashed});
     }
-    ctx.lineCap='round';
     if(winter) {
       // Ploughed snow builds up on the verges, leaving a polished lane.
       line(0,width*1.45,'#a5988d43');
@@ -120,6 +108,34 @@ const Front=(()=>{
       line(offset-1,1.8,winter?'#48526c6b':'#261e173e');
       line(offset+1,1.1,winter?'#fffff3db':'#ffe3aa48');
       line(offset,3.5,winter?'#3a312b2c':'#200e112f',true);
+    }
+    return {points,lines};
+  }
+
+  function road(ctx,center,main,winter) {
+    const key=Number(main)+Number(winter)*2;
+    const {points,lines}=roads[key]??=survey(center,main,winter);
+    // Relentless drift buries road sections on the steepest dunes.
+    if(!winter) for(const p of points) {
+      p.grade=.58*Math.abs(Terrain.height(state,p.x,p.y)-Terrain.height(state,p.x1,p.y1));
+    }
+    ctx.lineCap='round';
+    for(const {samples,thickness,ink,dashed} of lines) {
+      const path=new Path2D();
+      let start=true;
+      for(let i=0;i<samples.length;i++) {
+        const {x,y,limit}=samples[i];
+        if(points[i].grade>limit) { start=true; continue; }
+        const [u,v]=project(x,y);
+        const elevation=winter?0:Terrain.height(state,x,y);
+        if(start) path.moveTo(u,v-elevation);
+        else path.lineTo(u,v-elevation);
+        start=false;
+      }
+      ctx.lineWidth=thickness;
+      ctx.strokeStyle=ink;
+      ctx.setLineDash(dashed?[1.1,2.8]:[]);
+      ctx.stroke(path);
     }
   }
 
@@ -222,32 +238,57 @@ const Front=(()=>{
         g.drawImage(sprites[key],Math.round(u-cx-size/2),Math.round(v-cy-depth/2),size,depth);
       }
       g.restore();
-      if(!winter) wheels=null;
     }
     ctx.drawImage(bed.canvas,x-bed.x,y-bed.y);
+  }
+
+  // Up to 3,600 dashed strokes can survive for the entire fight. Rasterize
+  // them when the trail changes, in a cropped layer independent of panning.
+  function printTracks(winter,portrait,version) {
+    const path=new Path2D();
+    let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+    function end(x,y,start) {
+      const [u,v]=project(x,y);
+      const z=state[33]?v-Terrain.height(state,x,y):v;
+      if(start) path.moveTo(u,z);
+      else path.lineTo(u,z);
+      left=Math.min(left,u);
+      right=Math.max(right,u);
+      top=Math.min(top,z);
+      bottom=Math.max(bottom,z);
+    }
+    for(const {x,y,dx,dy,u,v} of trails) for(const side of [-1,1]) {
+      end(x+u*side,y+v*side,true);
+      end(x+dx+u*side,y+dy+v*side,false);
+    }
+    left=Math.floor(left)-2;
+    top=Math.floor(top)-2;
+    const w=Math.ceil(right)+2-left, h=Math.ceil(bottom)+2-top;
+    if(w>treads.width) treads.width=Math.ceil(w/128)*128;
+    if(h>treads.height) treads.height=Math.ceil(h/128)*128;
+    const g=treads.getContext('2d');
+    g.clearRect(0,0,w,h);
+    g.save();
+    g.translate(-left,-top);
+    g.lineWidth=2.8;
+    g.strokeStyle=winter?'#454b6066':'#291a1566';
+    g.stroke(path);
+    g.setLineDash([1,2]);
+    g.strokeStyle=winter?'#f4f5eba8':'#ffe8a851';
+    g.stroke(path);
+    g.restore();
+    return {left,top,w,h,portrait,version};
   }
 
   function tracks(ctx,winter,portrait) {
     if(state[33]) surface(ctx,cx,cy,false,portrait);
     if(!trails.length) return;
-    ctx.save();
-    ctx.translate(cx,cy);
-    if(!wheels || verticalTracks!==portrait) {
-      wheels=new Path2D();
-      verticalTracks=portrait;
-      for(const {x,y,dx,dy,u,v} of trails) for(const side of [-1,1]) {
-        point(wheels,x+u*side,y+v*side,true);
-        point(wheels,x+dx+u*side,y+dy+v*side,false);
-      }
+    const version=state[33]?state[38]:0;
+    if(!wheels || wheels.portrait!==portrait || wheels.version!==version) {
+      wheels=printTracks(winter,portrait,version);
     }
-    ctx.globalAlpha=1;
-    ctx.lineWidth=2.8;
-    ctx.strokeStyle=winter?'#454b6066':'#291a1566';
-    ctx.stroke(wheels);
-    ctx.setLineDash([1,2]);
-    ctx.strokeStyle=winter?'#f4f5eba8':'#ffe8a851';
-    ctx.stroke(wheels);
-    ctx.restore();
+    const {left,top,w,h}=wheels;
+    ctx.drawImage(treads,0,0,w,h,cx+left,cy+top,w,h);
   }
   return {snow,tracks,reset,step};
 })();

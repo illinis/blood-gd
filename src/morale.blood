@@ -81,10 +81,11 @@ priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32], heads: [u32], l
         for row in 0..3u64 {
             let left = cell - 27 + row * 26
             for col in left..left+3 {
-                let link = heads[col]
+                // The short sector list includes every general.
+                let link = heads[364 + col]
                 while link != 0 {
                     let k = slot(link.to_u64() - 1)
-                    link = links[link.to_u64() - 1]
+                    link = links[1000 + link.to_u64() - 1]
                     if s[k + 5] != 17.0 || s[k + 4] != s[i + 4] || s[k + 16] != 0.0 { continue }
                     let vx = s[k] - x
                     let vy = s[k + 1] - y

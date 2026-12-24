@@ -22,6 +22,7 @@ function unproject(sx,sy) {
   return {sx,sy,x,y};
 }
 
+let lastNight;
 function updateSky() {
   const clock=state[39]+.25;
   const minutes=Math.round(clock*1440);
@@ -29,11 +30,16 @@ function updateSky() {
   const night=state[36];
   const day=Math.floor(minutes/1440)+1;
   $('#timer').textContent=stamp;
-  $('#day').textContent='Day '+day;
+  const dayLabel='Day '+day;
+  if($('#day').textContent!==dayLabel) $('#day').textContent=dayLabel;
   $('#clock').classList.toggle('night',night>.45);
-  $('#climate').textContent=state[35]?'Sandstorm':isWinter()?'Snowfall':night>.45?'Nightfall':'Clear skies';
-  $('#visibility').textContent='Sight '+Math.round(100*state[37]/235)+'%';
-  $('#accuracy').textContent='Aim '+Math.round(100-52*state[35]-12*night)+'%';
+  if(phase==='setup' || phase==='paused') {
+    $('#climate').textContent=state[35]?'Sandstorm':isWinter()?'Snowfall':night>.45?'Nightfall':'Clear skies';
+    $('#visibility').textContent='Sight '+Math.round(100*state[37]/235)+'%';
+    $('#accuracy').textContent='Aim '+Math.round(100-52*state[35]-12*night)+'%';
+  }
+  if(night===lastNight) return;
+  lastNight=night;
   const twilight=(1-Math.abs(night*2-1))*.28;
   $('#light').style.background=`linear-gradient(#0b1016a6,transparent 27%,transparent 65%,#080c12a6),
     linear-gradient(145deg,rgba(227,111,46,${twilight}),transparent),
