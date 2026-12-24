@@ -95,9 +95,43 @@ const Weather = (() => {
     brush.putImageData(pixels, 0, 0);
   }
 
+  // Drifting sheets of coarse and fine sand at the full weather resolution.
+  // Paint each tile once. Offsetting the layers at different rates gives the
+  // grit a direction without thousands of new random samples every frame.
+  function sandSheet(spacing,coarse) {
+    const sheet=document.createElement('canvas');
+    sheet.width=sheet.height=384;
+    const g=sheet.getContext('2d');
+    const tones=['#542919','#ffe4a6','#f4b669','#281623'];
+    for(let n=0;n<384*384/spacing;n++) {
+      const x=Math.floor(random()*384),y=Math.floor(random()*384);
+      const gust=noise(x*.6,y*3+x*.48);
+      g.globalAlpha=sat(.26+.5*random()+gust*.33);
+      g.fillStyle=tones[n%4];
+      g.fillRect(x,y,coarse && n%3===0?2:1,1);
+    }
+    return sheet;
+  }
+  const sheets=[sandSheet(19,false),sandSheet(62,true)];
+
+  function airborne(ctx,w,h,wind,panX,panY,strength,darkness) {
+    for(let i=0;i<sheets.length;i++) {
+      const speed=i?310:124;
+      const drift=wind*speed+panX*(i ? .8 : .45);
+      const lift=-wind*speed*.155+panY*(i ? .8 : .45)+Math.sin(wind*3+i)*4;
+      ctx.globalAlpha=strength*(i ? .63 : .42)*(1-darkness*.48);
+      for(let y=(Math.floor(lift)%384+384)%384-384;y<h;y+=384) {
+        for(let x=(Math.floor(drift)%384+384)%384-384;x<w;x+=384) {
+          ctx.drawImage(sheets[i],x,y);
+        }
+      }
+    }
+    ctx.globalAlpha=1;
+  }
+
   const grains = Array.from({length:1150}, (_,i) => ({
     phase:random(), lane:random(), speed:190+random()*302,
-    length:i%17===0 ? 20+Math.floor(random()*47) : 1+Math.floor(random()**3*8),
+    length:i%27===0 ? 12+Math.floor(random()*21) : 1+Math.floor(random()**3*6),
     step:6+Math.floor(random()*5), opacity:.21+random()*.49
   }));
   const sun = [[255,226,163],[239,169,88],[103,50,28],[254,197,116]];
@@ -117,7 +151,7 @@ const Weather = (() => {
       panX = -panX;
     }
     if (Math.abs(t - lastCloudTime) >= 1/32 || lastX !== panX || lastY !== panY ||
-        lastWidth !== w || lastHeight !== h || (reducedMotion && (lastDark !== darkness || lastStrength !== intensity))) {
+        lastWidth !== w || lastHeight !== h || (lastCloudTime===t && (lastDark !== darkness || lastStrength !== intensity))) {
       clouds(w, h, wind, darkness, intensity, panX, panY);
       lastCloudTime = t;
       lastDark = darkness;
@@ -129,6 +163,7 @@ const Weather = (() => {
     }
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(fog, 0, 0, w, h);
+    airborne(ctx,w,h,wind,panX,panY,intensity,darkness);
     const ink = sun.map((color,i) => {
       const rgb = color.map((ch,j) => Math.round(ch+(moon[i][j]-ch)*darkness));
       return 'rgb('+rgb.join(',')+')';

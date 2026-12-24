@@ -6,11 +6,14 @@ namespace skirmish
 // 33..39: desert, storm switch, wind, darkness, visibility, terrain version, days.
 // 40..41: sand fatalities by army. 44..48: ranged attacks,
 // misses, covered hits, wounds and panics. 49..50: terrain RNG and map seed.
-// 64..97: 17 counts per army. 100..24099: up to 1,000 soldiers.
+// 52..53: orders, 56..59: shells launched, mines triggered, impacts, blast hits.
+// 60..99: 20 counts per army. 100..24099: up to 1,000 soldiers.
 // Each 24-value unit stores x, y, hp, max hp, team, kind, cooldown, target,
 // last attack, last hit, queued damage, projectile target + 1, fear, injuries,
 // cover type, regroup tick, status, last miss, sand damage, elevation, death
-// tick, local shock, courage and torchlight. 24100..24135 are the earthworks.
+// tick, local shock, courage and torchlight. 24100..24135 are the earthworks,
+// followed by 24 mines. 24576..63537: sand. 63538..67537: mortar shells.
+// 67538..73537: command and medical state (see command.blood).
 priv fn slot(i: u64) -> u64 { 100 + i * 24 }
 
 @derive(Copy)
@@ -45,12 +48,16 @@ priv fn stats(kind: u64) -> Stats {
         13 => Stats { hp: 48.0, pace: 1.08, reach: 34.0, damage: 26.0, delay: 24.0 },
         14 => Stats { hp: 60.0, pace: 0.49, reach: 194.0, damage: 49.0, delay: 74.0 },
         15 => Stats { hp: 78.0, pace: 0.97, reach: 39.0, damage: 37.0, delay: 37.0 },
-        _ => Stats { hp: 41.0, pace: 0.86, reach: 97.0, damage: 10.0, delay: 10.0 },
+        16 => Stats { hp: 41.0, pace: 0.86, reach: 97.0, damage: 10.0, delay: 10.0 },
+        // Generals, mortar crews and field medics
+        17 => Stats { hp: 46.0, pace: 0.72, reach: 120.0, damage: 18.0, delay: 37.0 },
+        18 => Stats { hp: 31.0, pace: 0.52, reach: 268.0, damage: 30.0, delay: 95.0 },
+        _ => Stats { hp: 27.0, pace: 0.79, reach: 78.0, damage: 13.0, delay: 42.0 },
     }
 }
 
 priv fn heavy(kind: u64) -> bool {
-    kind == 2 || kind == 5 || kind == 8 || kind == 10 || kind == 11 || kind > 12
+    kind == 2 || kind == 5 || kind == 8 || kind == 10 || kind == 11 || (kind > 12 && kind <= 16)
 }
 
 priv fn roll(mut s: [f32]) -> f32 {
@@ -112,13 +119,16 @@ priv fn place(mut s: [f32], i: u64, team: u64, number: u64, total: u64) {
 
 priv fn deploy(mut s: [f32], team: u64) {
     // Melee and armour screen the missile troops at the rear.
-    let order = [2u64, 7, 13, 0, 10, 15, 12, 8, 5, 11, 16, 3, 4, 1, 6, 9, 14]
+    let order = [2u64, 7, 13, 0, 10, 15, 12, 8, 5, 11, 16, 17, 3, 4, 19, 1, 6, 9, 14, 18]
     let total = s[27 + team].to_u64()
+    let first = s[25].to_u64()
+    let torches = first
     let number = 0u64
-    for k in 0..17u64 {
+    for k in 0..20u64 {
         let kind = order[k]
         let hp = stats(kind).hp
-        let count = s[64 + team * 17 + kind].to_u64()
+        let count = s[60 + team * 20 + kind].to_u64()
+        if kind == 12 { torches = first + number }
         for _ in 0..count {
             let i = slot(s[25].to_u64())
             place(mut s, i, team, number, total)
@@ -137,17 +147,26 @@ priv fn deploy(mut s: [f32], team: u64) {
             s[i + 17] = -100.0
             s[i + 20] = -100.0
             s[i + 22] = 0.43f32 + 0.29f32 * wait
+            let b = brain(first + number)
+            s[b] = 0.0
+            s[b + 1] = -100.0
+            s[b + 2] = if kind == 19 { 2.0f32 } else { 0.0f32 }
+            s[b + 3] = -100.0
+            s[b + 4] = -100.0
+            s[b + 5] = 0.0
             s[25] += 1.0
             number += 1
         }
     }
+    let count = s[72 + team * 20].to_u64()
+    if count > 0 && count < total { spread_lights(mut s, first, total, torches, count) }
 }
 
 priv fn strike(mut s: [f32], i: u64, target: u64) {
     let kind = s[i + 5].to_u64()
     let enemy = s[target + 5].to_u64()
     let weapon = stats(kind)
-    let damage = weapon.damage
+    let damage = if kind == 18 { 14.0f32 } else { weapon.damage }
     let impaired = (s[i + 13].to_u32() & 1u32) != 0
     let factor = if impaired { 0.65f32 } else { 1.0f32 }
     if weapon.reach > 40.0 {
@@ -156,6 +175,8 @@ priv fn strike(mut s: [f32], i: u64, target: u64) {
         let penalty = s[35] * 0.52f32 + dark * 0.12f32 + if impaired { 0.12f32 } else { 0.0f32 }
         if penalty > 0.0 && roll(mut s) < penalty {
             s[i + 17] = s[26]
+            // A near miss can make a soldier duck without causing a wound.
+            if human(enemy) { s[target + 21] += 0.085 }
             s[45] += 1.0
             return
         }
@@ -218,11 +239,20 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     if s[i + 2] <= 0.0 { return }
     s[i + 23] = 0.0
     let kind = s[i + 5].to_u64()
+    let b = brain(j)
+    s[b] = 0.0
     if s[i + 16] == 1.0 || s[i + 16] == 2.0 {
-        retreat(mut s, i, j, mut motion)
+        retreat(mut s, i, j, mut motion, heads, links)
         return
     }
     let unit = stats(kind)
+    let team = s[i + 4].to_u64()
+    let order = s[52 + team]
+    let triage = kind == 19 && s[b + 2] > 0.0 && s[26] - s[b + 3] > 60.0
+    let patient = 0u64
+    let priority = 0.0f32
+    let panic = 0.0f32
+    let escort = false
     let nearest = 5000000.0f32
     let foe = 0u64
     let vx = 0.0f32
@@ -242,15 +272,43 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
                 let dy = y - s[k + 1]
                 let d2 = dx * dx + dy * dy
                 if s[k + 2] <= 0.0 {
-                    if s[k + 4] == s[i + 4] && d2 < 6400.0 { s[i + 21] += 0.10 }
+                    if s[k + 4] == s[i + 4] && d2 < 6400.0 {
+                        s[i + 21] += if s[k + 5] == 17.0 { 0.51f32 } else { 0.10f32 }
+                    }
                     continue
                 }
                 if s[k + 5] == 12.0 && s[k + 16] != 2.0 && d2 < 6400.0 {
                     s[i + 23] = std.f32.max(s[i + 23], 1.0f32 - d2 / 6400.0f32)
                 }
-                if s[k + 4] != s[i + 4] && d2 < nearest {
-                    nearest = d2
-                    foe = index
+                if s[k + 4] != s[i + 4] {
+                    if d2 < nearest {
+                        nearest = d2
+                        foe = index
+                    }
+                } else if d2 < 6400.0 {
+                    if s[k + 5] == 17.0 && s[k + 16] == 0.0 {
+                        s[b] = std.f32.max(s[b], 1.0f32 - d2 / 6400.0f32)
+                    }
+                    // Witness a rout as it starts. Continuous pressure from
+                    // fleeing allies can trap dense ranks in a panic loop.
+                    if s[k + 16] == 1.0 && s[k + 15] - s[26] > panic_duration(s[k + 22]) - 1.5f32 {
+                        panic += (1.0f32 - d2 / 6400.0f32) * 0.016f32
+                    }
+                    if kind == 12 && s[k + 5] != 12.0 && s[k + 16] == 0.0 { escort = true }
+                    if triage && i != k && s[k + 2] < s[k + 3] && s[k + 16] != 2.0
+                        && mortal(s[k + 5].to_u64()) && s[26] - s[brain(index) + 4] > 60.0 {
+                        let need = (1.0f32 - s[k + 2] / s[k + 3]) / (1.0f32 + d2 / 1800.0f32)
+                        if need > priority {
+                            priority = need
+                            patient = index
+                        }
+                    }
+                    // Keep pools of torchlight spaced out as the lines converge.
+                    if kind == 12 && s[k + 5] == 12.0 && d2 > 0.0 && d2 < 3600.0 {
+                        let separate = (60.0f32 / std.f32.sqrt(d2) - 1.0f32) * 0.005f32
+                        vx += dx * separate
+                        vy += dy * separate
+                    }
                 }
                 if d2 < 625.0 && d2 > 0.0 {
                     let space = if heavy(s[k + 5].to_u64()) || heavy(kind) { 25.0f32 } else { 22.0f32 }
@@ -261,8 +319,37 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
             }
         }
     }
+    s[i + 21] += std.f32.min(0.04f32, panic)
+    if s[26] < s[b + 1] || (kind == 19 && s[26] - s[b + 3] < 10.0) {
+        s[i + 7] = -1.0
+        return
+    }
+    if priority > 0.0 && nearest > 1600.0 {
+        let k = slot(patient)
+        let dx = s[k] - x
+        let dy = s[k + 1] - y
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        if d <= 30.0 {
+            // Claim one treatment now, apply it only if the patient survives.
+            s[b + 2] -= 1.0
+            s[b + 3] = s[26]
+            let wounded = brain(patient)
+            s[wounded + 4] = s[26]
+            s[wounded + 5] = 12.0
+            s[i + 7] = -1.0
+            return
+        }
+        // Keep advancing into contact if a fleeing patient outruns the medic.
+        if s[k + 16] == 0.0 {
+            let pace = if (s[i + 13].to_u32() & 2u32) != 0 { 0.32f32 } else { unit.pace }
+            motion[2 * j] = dx * pace / d
+            motion[2 * j + 1] = dy * pace / d
+            s[i + 7] = -1.0
+            return
+        }
+    }
     if nearest > 6400.0 {
-        let distant = report(s, cell, s[i + 4].to_u64(), mut reports)
+        let distant = report(s, cell, team, mut reports)
         let dx = x - s[slot(distant)]
         let dy = y - s[slot(distant) + 1]
         let d2 = dx * dx + dy * dy
@@ -277,7 +364,8 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
     let visible = distance <= sight
     // Beyond visual contact, close on the reported sector without a firing lock.
     s[i + 7] = if visible { foe.to_f32() } else { -1.0f32 }
-    let reach = std.f32.min(unit.reach, sight)
+    // Mortars can lob rounds toward a reported contact outside direct sight.
+    let reach = if kind == 18 { unit.reach } else { std.f32.min(unit.reach, sight) }
     let crippled = (s[i + 13].to_u32() & 2u32) != 0
     // The first wind-up starts on arrival. Later cooldowns run on the march.
     if s[i + 8] >= 0.0 || distance <= reach { s[i + 6] -= 1.0 }
@@ -289,20 +377,58 @@ priv fn act(mut s: [f32], j: u64, mut motion: [f32], heads: [u32], links: [u32],
             let height = s[i + 19]
             let footing = if height < -4.5 || height > 45.0 { 0.72f32 } else { 1.0f32 }
             let pace = unit.pace * footing * if crippled { 0.42f32 } else { 1.0f32 }
+            // A bearer keeps pace beside its file rather than rushing past
+            // the rifles. A rally slows the vanguard while stragglers close.
+            if escort && distance > 65.0 { pace *= 0.84 }
+            if order == 3.0 && distance < 160.0 && unit.reach <= 40.0 { pace *= 0.68 }
+            if s[26] - s[i + 9] < 5.0 && human(kind) { pace *= 0.55 }
             let tx = if visible { s[target] } else { std.f32.floor(s[target] / 64.0f32) * 64.0f32 + 32.0f32 }
             let ty = if visible { s[target + 1] } else { std.f32.floor(s[target + 1] / 64.0f32) * 64.0f32 + 32.0f32 }
-            vx += (tx - x) * pace / distance
-            vy += (ty - y) * pace / distance
+            let dx = (tx - x) / distance
+            let dy = (ty - y) / distance
+            // Turn across the direction of advance, never away from it.
+            // Wings split round an enemy screen. Shaken soldiers weave
+            // individually, then sprint once they break suppression.
+            let turn = 0.0f32
+            if order == 2.0 && distance > reach + 15.0f32 && distance < 300.0 {
+                if kind == 2 || kind == 5 || kind == 7 || kind == 13 || j % 4 == 0 {
+                    let wing = if y > s[target + 1] { 1.0f32 } else { -1.0f32 }
+                    turn = if team == 0 { wing * 0.78f32 } else { -wing * 0.78f32 }
+                }
+            }
+            if human(kind) && s[i + 12] > 0.05 {
+                let sway = std.f32.sin(s[26] * 0.17f32 + s[i + 22] * 71.0f32)
+                let escape = s[26] - s[b + 1] < 16.0
+                turn += sway * if escape { 1.5f32 } else { s[i + 12] }
+            }
+            vx += (dx - turn * dy) * pace
+            vy += (dy + turn * dx) * pace
         }
     } else if s[i + 6] <= 0.0 {
-        if kind == 1 || kind == 4 || kind == 9 {
+        if kind == 18 && distance >= 50.0 {
+            mortar_fire(mut s, j, foe)
+        } else if kind == 1 || kind == 4 || kind == 9 {
             s[i + 11] = (foe + 1).to_f32()
         } else {
             strike(mut s, i, target)
         }
         s[i + 8] = s[26]
         let jitter = roll(mut s)
-        s[i + 6] = unit.delay + 8.0f32 * jitter
+        let delay = if kind == 18 && distance < 50.0 { 35.0f32 } else { unit.delay }
+        s[i + 6] = delay + 8.0f32 * jitter
+    } else if human(kind) && distance > 0.0 && s[i + 8] >= 0.0 && s[i + 14] == 0.0 {
+        let age = s[26] - s[i + 8]
+        let dx = (x - s[target]) / distance
+        let dy = (y - s[target + 1]) / distance
+        // Recoil, break sideways under fire, then plant feet to aim again.
+        if age < 5.0 {
+            vx += dx * 0.25f32
+            vy += dy * 0.25f32
+        } else if age < 19.0 && s[i + 12] > 0.15 && !crippled {
+            let weave = if j % 2 == 0 { 0.4f32 } else { -0.4f32 }
+            vx -= dy * weave
+            vy += dx * weave
+        }
     }
     // Crowding should never fling a soldier across the field.
     let speed = std.f32.sqrt(vx * vx + vy * vy)
@@ -329,6 +455,7 @@ priv fn advance(mut s: [f32]) {
         links[j] = heads[cell]
         heads[cell] = (j + 1).to_u32()
     }
+    ordnance_tick(mut s)
     // Plan from one common snapshot. Seeing the other side's movement first
     // would give the second team an advantage when checking attack range.
     let motion = [0.0f32; 2000]
@@ -338,21 +465,21 @@ priv fn advance(mut s: [f32]) {
         let i = slot(j)
         s[i] = std.f32.clamp(s[i] + motion[2 * j], -915.0f32, 915.0f32)
         s[i + 1] = std.f32.clamp(s[i + 1] + motion[2 * j + 1], -429.0f32, 429.0f32)
-        resolve(mut s, i)
+        resolve(mut s, i, j)
     }
+    orders(mut s)
 }
 
 // The host can edit unit positions between deployment (0) and the first tick (1).
 @export("battle")
 pub fn battle(mut s: [f32], command: u32) -> i32 {
-    if s.len() < 24136 { return -1i32 }
-    if s[33] == 1.0 && s.len() < 63538 { return -1 }
+    if s.len() < 73538 { return -1i32 }
     if command == 0 {
         let totals = [0.0f32; 2]
-        for i in 0..34u64 {
-            let count = s[64 + i]
+        for i in 0..40u64 {
+            let count = s[60 + i]
             if !(count >= 0.0 && count <= 500.0) || count.to_u32().to_f32() != count { return -1 }
-            totals[i / 17] += count
+            totals[i / 20] += count
         }
         for t in 0..2u64 {
             let f = s[30 + t]
@@ -368,8 +495,10 @@ pub fn battle(mut s: [f32], command: u32) -> i32 {
         for j in 35..50u64 { s[j] = 0.0 }
         climate(mut s)
         if s[33] == 1.0 { init_sand(mut s) }
+        ordnance_reset(mut s)
         deploy(mut s, 0)
         deploy(mut s, 1)
+        orders(mut s)
     } else if s[27] > 0.0 && s[28] > 0.0 {
         advance(mut s)
     }

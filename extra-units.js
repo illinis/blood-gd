@@ -1,3 +1,72 @@
+// Ruined engines, inert stone and fallen beasts have low, broken silhouettes.
+// Do not reuse a living pose here, since its eyes and power cores still glow.
+function drawWreck({kind,box,trim}) {
+  const sides=[-1,1];
+  if (kind===7) {
+    for (const end of sides) {
+      box(end*6-2,-7,.1,4,7,2,'fur');
+      box(end*6-4,-8,.1,4,3,2,'mail');
+    }
+    box(-10,-3,.2,18,7,5,'fur');
+    box(-5,-3.5,1,8,8,5,trim);
+    box(-16,1,.2,8,3,3,'mail');
+    box(7,-5,.2,7,7,5,'fur');
+    box(11,-6,.1,6,4,2,'steel');
+    box(16,-6,.1,2,4,2,'black');
+  } else if (kind===13) {
+    for (const side of sides) {
+      for (let n=-8;n<5;n+=4) {
+        box(n,side*7-4,.2,2,8,1.5,'mail');
+        box(n-2,side*10-1,.1,4,2,1.5,'black');
+      }
+      box(5,side*6-2,.2,8,4,2,trim);
+      box(11,side*9-3,.1,8,6,3,'leather');
+      box(18,side*9-3,.1,4,2,2,'iron');
+    }
+    box(-9,-5,.1,19,10,4,'black');
+    for (let i=0;i<4;i++) box(i*4-9,-5,3,3.6,10,2,i===2?trim:'leather');
+    for (let n=0;n<6;n++) box(-12-Math.sin(n*.6)*8,n*2-2,.1,4,4,3,'mane');
+  } else if (kind===15) {
+    for (let n=0;n<8;n++) {
+      const x=-20+n*4,y=Math.sin(n*.65)*3;
+      box(x,y-5,.2,5,10,5,'mane');
+      box(x,y-6,.8,3,12,5,n===4?trim:'leather');
+    }
+    box(10,-9,.1,8,13,6,trim);
+    box(15,-8,.1,5,11,4,'black');
+    for (let n=0;n<4;n++) box(18,-8+n*3,.2,4,2,2,'bright');
+  } else if (kind===10) {
+    for (const side of sides) {
+      box(-15,side*4-3,.2,8,6,5,'slate');
+      box(2,side*10-3,.2,8,6,4,trim);
+      box(12,side*9-3,.1,5,6,4,'steel');
+    }
+    box(-7,-6,.1,14,12,6,'slate');
+    box(-4,-4,6,6,8,1,'black');
+    box(8,-4,.2,9,8,5,'mail');
+    box(12,-4,4,2,8,2,trim);
+  } else {
+    const tracked=kind===8 || kind===14;
+    for (const side of sides) {
+      if (tracked) {
+        box(-13,side*8-3,.3,22,6,4,'black');
+        for (let n=-12;n<8;n+=4) box(n,side*8-3,3,3,6,2,'mail');
+      } else {
+        box(-14,side*5-2,.3,11,4,3,'steel');
+        box(-17,side*7-3,.2,6,6,4,'mail');
+        box(-1,side*9-2,.1,12,4,3,'black');
+      }
+      if (side===-1 || kind===14) box(3,side*5-1,1,kind===14?20:14,3,2,'mail');
+    }
+    box(-9,-6,.1,18,12,5,'mail');
+    box(-7,-5,4,12,10,3,trim);
+    box(-9,2,5,12,4,3,'steel');
+    box(-4,-4,6,9,7,2,'black');
+    box(1,-3,7,5,2,3,'mail');
+    box(9,-7,.2,5,3,3,'steel');
+  }
+}
+
 // The same cuboid renderer draws the occult corps and armored divisions.
 // Local X points forward, Y runs across the model and Z is height above sand.
 function drawSpecial({kind, box, gait, attack, cloth, trim, bob, stride}) {

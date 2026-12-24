@@ -53,7 +53,7 @@ const Camera=(()=>{
       low=Math.max(low,v);
     }
     for(const a of actors) {
-      if(!state[a.i+2]) continue;
+      if(!state[a.i+2] && phase!=='finished') continue;
       const [u,v]=screenAt(a.x,a.y);
       include(u-cx,v-cy);
     }

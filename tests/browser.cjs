@@ -30,6 +30,25 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   }
 
   assert.deepEqual(await counts(),[48,48]);
+  await click('[aria-label="Edit Blue Support"]');
+  assert.deepEqual(await page.locator('#editor .variant input').evaluateAll(nodes=>nodes.map(n=>+n.value)),[1,2,2]);
+  await click('#editor .close');
+  await click('#works');
+  await click('[data-work="3"]');
+  for(const side of [-1,1]) {
+    const [x,y]=await page.evaluate(sign=>{
+      const [u,v]=screenAt(sign*65,0);
+      return [u*innerWidth/canvas.width,v*innerHeight/canvas.height];
+    },side);
+    await page.mouse.click(x,y);
+  }
+  assert.deepEqual(await page.evaluate(()=>[state[minesAt+2],state[minesAt+6]]),[1,2]);
+  await key('Escape');
+  await click('#works');
+  await click('#undo');
+  assert.equal(await page.evaluate(()=>state[minesAt+6]),0);
+  await click('#clear-works');
+  await click('#close-works');
   await click('[aria-label="Edit Blue Infantry"]');
   const troopCount = page.getByRole('spinbutton',{name:'Blue Torchbearers count'});
   await troopCount.fill('120');
@@ -51,6 +70,7 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   await page.waitForFunction(() => state[26] > 8);
   await key('Space');
   assert.equal(await page.evaluate(() => phase),'paused');
+  assert.equal(await page.locator('.order:visible').count(),2);
   const wide = await width();
   await page.mouse.move(680,380);
   await page.mouse.wheel(0,-220);
@@ -98,5 +118,33 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   await pinch('touchMove',85);
   await pinch('touchEnd',0);
   assert.ok(await width() < before);
+
+  // Render the casualty layer in isolation several game days later. Blood
+  // and a uniform should both remain, then the next deployment clears them.
+  await click('#reset');
+  const marks = await page.evaluate(() => {
+    function pigment() {
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      drawAftermath(state[26]+6000);
+      const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      let blood=0, other=0;
+      for(let i=0;i<rgba.length;i+=4) {
+        if(!rgba[i+3]) continue;
+        if(rgba[i]>rgba[i+1]*2 && rgba[i]>rgba[i+2]) blood++;
+        else other++;
+      }
+      return [blood,other];
+    }
+    setPhase('paused');
+    const guard=actors.find(a=>a.kind===0);
+    state[guard.i+10]=1000;
+    step();
+    draw();
+    const fallen=pigment();
+    deploy();
+    return [fallen,pigment()];
+  });
+  assert.ok(marks[0][0]>10 && marks[0][1]>10);
+  assert.deepEqual(marks[1],[0,0]);
   assert.deepEqual(errors,[]);
 });

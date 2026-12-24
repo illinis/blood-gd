@@ -15,6 +15,8 @@
   <script defer src="terrain.js"></script>
   <script defer src="cover.js"></script>
   <script defer src="battlefield.js"></script>
+  <script defer src="aftermath.js"></script>
+  <script defer src="ordnance.js"></script>
   <script defer src="game.js"></script>
   <script defer src="camera.js"></script>
   <script defer src="deployment.js"></script>
@@ -32,15 +34,17 @@
         <div class="side blue">
           <canvas data-art="shield" width="18" height="21"></canvas>
           <span id="blue-alive" aria-label="Blue troops"></span>
+          <small class="order" aria-label="Blue orders"></small>
           <div class="bar"><div></div></div>
         </div>
-        <div id="clock" title="12 seconds per battlefield day at 1x">
+        <div id="clock" title="36 seconds per battlefield day at 1x">
           <span><i></i><b id="day">Day 1</b></span>
           <time id="timer">06:00</time>
         </div>
         <div class="side red">
           <canvas data-art="shield" width="18" height="21"></canvas>
           <span id="red-alive" aria-label="Red troops"></span>
+          <small class="order" aria-label="Red orders"></small>
           <div class="bar"><div></div></div>
         </div>
       </div>
@@ -48,7 +52,7 @@
         <button id="map" aria-label="Choose battlefield" aria-haspopup="dialog">
           <canvas data-art="map" width="18" height="18"></canvas><span>Dustfall Desert</span><i class="arrow"></i>
         </button>
-        <button id="works" aria-expanded="false" aria-controls="workshop"><canvas width="18" height="18" data-art="spade"></canvas><span>Cover</span><i class="arrow"></i></button>
+        <button id="works" aria-expanded="false" aria-controls="workshop"><canvas width="18" height="18" data-art="spade"></canvas><span>Fieldworks</span><i class="arrow"></i></button>
         <button id="wind" title="Toggle sandstorm" aria-label="Sandstorm" aria-pressed="true"><canvas data-art="wind" width="18" height="18"></canvas></button>
       </div>
     </div>
@@ -68,12 +72,14 @@
     <span id="visibility"></span>
     <span id="accuracy"></span>
   </section>
-  <section id="workshop" class="steel" hidden aria-label="Place cover">
-    <div><strong>Place cover</strong><button id="close-works" aria-label="Close cover menu">×</button></div>
-    <p>Pick a defense, then tap the field. Units inside gain a shield. Each side can place six.</p>
+  <section id="workshop" class="steel" hidden aria-label="Place fieldworks">
+    <div><strong>Fieldworks</strong><button id="close-works" aria-label="Close fieldworks menu">×</button></div>
+    <p>Place six defenses and twelve mines per side. The side of the field sets mine ownership.</p>
     <button data-work="1"><b>Trench</b><span>58% less ranged damage</span></button>
     <button data-work="2"><b>Sandbags</b><span>42% less ranged damage</span></button>
-    <div><button id="undo">Undo last</button><button id="clear-works">Clear cover</button></div>
+    <button data-work="3"><b>Land mines</b><span id="mine-count">0 / 24</span></button>
+    <p>Tap for each mine. Enemies trigger them, but blasts hit both armies. Tap Fieldworks to finish.</p>
+    <div><button id="undo">Undo last</button><button id="clear-works">Clear all</button></div>
   </section>
 
   <section id="dock" aria-label="Battle controls">
@@ -95,7 +101,7 @@
   <section id="editor" class="steel" hidden aria-label="Edit army"></section>
   <div id="outcome" class="steel" role="status" hidden>
     <canvas width="18" height="21"></canvas>
-    <div><h2></h2><p></p><p id="losses"></p></div>
+    <div><h2></h2><p></p><p id="losses"></p><button id="review">Inspect battlefield</button></div>
   </div>
   <dialog class="steel" id="maps" aria-labelledby="map-title">
     <form method="dialog"><button aria-label="Close">×</button></form>
@@ -113,9 +119,10 @@
     <p><b>Choose a formation.</b> Open Ranks on either side. Applying a formation replaces that army’s custom positions.</p>
     <p><b>Deploy.</b> Drag a soldier, Shift-drag its group or drag a flag to move an army. You can also select a unit or use the move icon on its card, then tap a destination on your half. Escape cancels selection.</p>
     <p><b>Fight.</b> Combat continues until one side has no living troops. Reset restores your deployment. Reset in setup returns to default armies.</p>
-    <p><b>Cover.</b> Open Cover and tap to place a trench or sandbags. A blue shield means protection from shots and sand. Ranged troops hold cover briefly. Both sides can use it.</p>
+    <p><b>Support.</b> Generals give advance, flank and rally orders. Pause to see each army’s orders. Field medics have two dressings each. Mortars fire arcing shells that can hurt both sides.</p>
+    <p><b>Fieldworks.</b> Place trenches, sandbags or mines. A shield marks troops in cover. Only enemies trigger mines, but anyone nearby can get hurt. Tap Fieldworks again or press Escape to finish laying mines.</p>
     <p><b>Desert.</b> Wind shortens sight and spoils aim. Deep pits and collapsing dunes kill. Toggle the storm with the wind button. Test Ground has stable terrain.</p>
-    <p><b>Nightfall.</b> A day lasts 12 seconds at 1x. Torchbearers in Infantry restore nearby sight and aim for either side at night.</p>
+    <p><b>Nightfall.</b> Each cycle lasts 36 seconds at 1x. Torchbearers spread through the formation and improve night sight and aim for nearby troops on either side.</p>
     <p><b>Morale.</b> Panicked troops seek cover or fall back. Machines and golems never panic. Critically wounded soldiers crawl toward home and remain in the count until they die.</p>
     <div class="shortcuts"><span><kbd>Space</kbd> Start / Pause</span><span><kbd>R</kbd> Reset</span><span><kbd>M</kbd> Sound</span></div>
   </dialog>

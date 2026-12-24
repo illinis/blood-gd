@@ -9,13 +9,14 @@ const types = [
   ['Storm mages','Lightning vs. machines'], ['Dire wolves','Fast melee attacks'], ['Tanks','Armoured machine guns'],
   ['Fire mages','Flames vs. beasts'], ['Rune golems','Heavy melee strikes'], ['Walkers','Mobile twin guns'],
   ['Torchbearers','Light the way at night'], ['Dune scorpions','Armoured pincers'],
-  ['Rail crawlers','Long-range railguns'], ['Sand wyrms','Massive jaws'], ['Pulse sentries','Rapid beam fire']
+  ['Rail crawlers','Long-range railguns'], ['Sand wyrms','Massive jaws'], ['Pulse sentries','Rapid beam fire'],
+  ['Generals','Direct and rally troops'], ['Mortars','Indirect area fire'], ['Field medics','Treat two wounds each']
 ];
 const groups = [
   ['Infantry',3,0,12], ['Archers',1,4], ['Cavalry',2,5],
-  ['Mages',6,9], ['Beasts',7,10,13,15], ['Machines',8,11,14,16]
+  ['Mages',6,9], ['Beasts',7,10,13,15], ['Machines',8,11,14,16], ['Support',17,18,19]
 ];
-const defaults = [6,5,4,9,2,2,2,3,1,2,1,1,5,2,1,1,1];
+const defaults = [5,4,4,6,2,2,2,3,1,2,1,1,5,2,1,1,1,1,2,2];
 const kindsPerArmy=types.length, armyLimit=500, fieldX=915, fieldY=429;
 const bigKinds=new Set([2,5,8,10,11,13,14,15,16]);
 const metalKinds=new Set([8,10,11,14,16]);
@@ -25,9 +26,11 @@ const roster = [...defaults,...defaults];
 const formations = ['Ranks','Line','Wedge','Column'];
 const shapes = [0,0];
 const sides = ['Blue','Red'];
-// Shared float offsets in src/battle.blood. Two 17-kind rosters precede
-// 1000 records, twelve earthworks, then two 161 × 121 sand buffers.
-const countsAt=64, header=100, stride=24, worksAt=24100, lengthInFloats=63538;
+// Shared float offsets in src/battle.blood. Roster and unit records are
+// followed by fieldworks, terrain, mortar flights and per-unit AI state.
+const countsAt=60, header=100, stride=24, worksAt=24100, minesAt=24136;
+const shellsAt=63538, behaviorAt=67538, lengthInFloats=73538;
+const orders=['No command','Advance','Flank','Rally'];
 const slot = j => header+j*stride;
 const rate = 30;
 const maps = $('#maps'), fieldWeather = $('#weather');
@@ -38,6 +41,7 @@ const custom = [new Map(),new Map()];
 const flags = [{},{}];
 let api, ptr, state, phase='setup', speed=1, elapsed=0, lastTime=0;
 let cx, cy, portrait, displayTime=0, sounds=false, audio;
+let endTime=0;
 const dust = [], actors = [];
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -66,15 +70,17 @@ function deploy() {
   // Keep the starting relief stable while editing the roster.
   state[50]=137;
   syncWorks();
-  fragments.length=traces.length=0;
   simulate(0);
+  resetAftermath();
+  Ordnance.reset();
   actors.length = dust.length = 0;
   elapsed = 0;
   const numbers=Array(roster.length).fill(0);
   for (let j=0;j<state[25];j++) {
     const i=slot(j), side=state[i+4], kind=state[i+5];
     const key=kind+'-'+numbers[side*kindsPerArmy+kind]++;
-    actors.push({i,side,kind,key,x:state[i],y:state[i+1],dir:side?-1:1,view:0,moving:false,wound:0,status:0});
+    actors.push({i,brain:behaviorAt+6*j,side,kind,key,x:state[i],y:state[i+1],
+      dir:side?-1:1,view:0,moving:false,cowering:false,wound:0,status:0});
   }
   restorePositions();
   setPhase('setup');
@@ -100,7 +106,7 @@ function setPhase(next) {
   start.setAttribute('aria-label',label);
   Art.icon(start.querySelector('canvas'),art);
   $('#outcome').hidden=phase!=='finished';
-  if(wasDeploying || phase==='setup' || phase==='finished') Camera.resize();
+  if(wasDeploying || phase==='setup') Camera.resize();
   updateHUD();
 }
 
@@ -108,6 +114,7 @@ function updateHUD() {
   if(phase==='setup') updatePanels(roster);
   health.forEach((group,t)=>{
     group.querySelector('span').textContent=state[27+t];
+    group.querySelector('.order').textContent=orders[state[52+t]];
     const total=t?state[25]-state[32]:state[32];
     group.querySelector('.bar div').style.width=(state[27+t]*100/total)+'%';
   });
@@ -136,6 +143,7 @@ function toggleBattle() {
 
 function finish(result) {
   const win=result-1;
+  endTime=displayTime;
   setPhase('finished');
   const icon=$('#outcome canvas');
   Art.icon(icon,'shield',win);
@@ -143,20 +151,27 @@ function finish(result) {
   $('#outcome h2').textContent=win===2?'Draw':sides[win]+' Army wins!';
   const count=win===2?0:state[27+win];
   $('#outcome p').textContent=(win===2?'Both armies fell':count+' alive')+' · '+$('#day').textContent+' · '+$('#timer').textContent;
-  $('#losses').textContent=state[33]?'Lost to sand   '+state[40]+' blue · '+state[41]+' red':'';
+  const report=[];
+  if(state[33]) report.push('Lost to sand   '+state[40]+' blue · '+state[41]+' red');
+  if(state[58] || state[57]) report.push('Shell impacts '+state[58]+' · Mines triggered '+state[57]);
+  $('#losses').textContent=report.join('\n');
   [330,415,494,660].forEach((hz,i)=>tone(hz,.45,.06,'triangle',i*.11));
 }
 
 function step() {
   const before=state[27]+state[28];
   const result=simulate(1), tick=state[26];
+  Ordnance.step(tick);
   let hit=false, shot=false;
   for (const actor of actors) {
     const {i,kind}=actor, x=state[i], y=state[i+1];
     if(actor.status>=4) continue;
-    actor.moving=Math.abs(actor.x-x)+Math.abs(actor.y-y)>.14;
+    const dx=x-actor.x,dy=y-actor.y;
+    actor.moving=Math.abs(dx)+Math.abs(dy)>.14;
     actor.x=x; actor.y=y;
     rememberInjury(actor,tick);
+    actor.cowering=actor.status===0 && (tick<state[actor.brain+1] ||
+      (kind===19 && tick-state[actor.brain+3]<15));
     if (tick===state[i+9] && state[i+16]!==5) {
       hit=true;
       for(let n=0;n<(state[i+2]===0?9:3);n++) {
@@ -165,11 +180,14 @@ function step() {
       }
     }
     if (state[i+2]<=0) continue;
-    if (state[i+8]===tick && [1,3,4,5,6,8,9,11,14,16].includes(kind)) {
+    if (state[i+8]===tick && [1,3,4,5,6,8,9,11,14,16,17,19].includes(kind)) {
       shot=true;
       actor.aim=state[i+7];
     }
-    if(state[i+7]>=0) {
+    if(actor.moving && (actor.status || state[i+7]<0)) {
+      actor.dx=dx*30;
+      actor.dy=dy*30;
+    } else if(state[i+7]>=0) {
       const foe=slot(state[i+7]);
       actor.dx=state[foe]-x;
       actor.dy=state[foe+1]-y;
@@ -221,7 +239,7 @@ function tracer(a,tick) {
   if(a.aim===undefined || state[a.i+11]) return;
   const age=tick-state[a.i+8], magic=a.kind===6;
   const rail=a.kind===14, pulse=a.kind===16;
-  if(age>(magic?5:rail?4:2) || ![3,5,6,8,11,14,16].includes(a.kind)) return;
+  if(age>(magic?5:rail?4:2) || ![3,5,6,8,11,14,16,17,19].includes(a.kind)) return;
   const target=actors[a.aim];
   const miss=state[a.i+17]===state[a.i+8];
   const dx=target.sx-a.sx, dy=target.sy-a.sy+(miss?24:0);
@@ -273,9 +291,13 @@ const smallShadow=shadowStamp(10),largeShadow=shadowStamp(14);
 
 function draw() {
   const tick=state[26];
+  // Settle the last volley while leaving the simulation and all casualties frozen.
+  const fxTick=tick+(phase==='finished'?Math.floor((displayTime-endTime)*rate):0);
   ctx.clearRect(0,0,canvas.width,canvas.height);
   if(state[33]) Terrain.draw(ctx,state,cx,cy,portrait);
-  Cover.draw(ctx,state,screenAt,ghost);
+  Ordnance.ground(ctx,tick);
+  Cover.draw(ctx,state,screenAt,ghost?.type===3?null:ghost);
+  if(ghost?.type===3) drawMinePreview(ghost);
   if(state[36]) {
     // Leave the uniforms a little brighter than the ground in moonlight.
     ctx.fillStyle='rgba(3,10,35,'+state[36]*.59+')';
@@ -310,11 +332,11 @@ function draw() {
   for (const a of live) {
     const {i,side,kind,dir,view}=a;
     const {sx:x,sy:y}=a;
-    const swing=tick-state[i+8], struck=tick-state[i+9];
+    const swing=fxTick-state[i+8], struck=fxTick-state[i+9];
     const crawling=a.status===2, attacking=swing<7 && a.status===0;
-    const gait=a.moving?1+Math.floor((tick+i)/(crawling?6:4))%4:0;
+    const gait=a.moving && phase!=='finished'?1+Math.floor((tick+i)/(crawling?6:a.status===1?2:4))%4:0;
     const bob=!gait && !crawling && Math.sin(clock*2+i*.37)>.56 ? 1:0;
-    const sprite=Troops.pose(side,kind,gait,attacking,view,a.wound,crawling);
+    const sprite=Troops.pose(side,kind,gait,attacking,view,a.wound,crawling,a.cowering);
     const jump=attacking && [0,2,7,10,13,15].includes(kind) ? Math.round(Math.sin(swing*.5)*3):0;
     ctx.setTransform(dir,0,0,1,x+jump*dir,y-bob);
     const tracked=Camera.target;
@@ -323,6 +345,15 @@ function draw() {
     else if (struck<3) ctx.globalAlpha=.62;
     ctx.drawImage(Lighting.lit(sprite,a),-Troops.origin,-Troops.ground);
     ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha=1;
+    const aid=fxTick-state[a.brain+4];
+    if(aid>=0 && aid<22 && phase!=='setup') {
+      const y0=y-28-Math.floor(aid*.55);
+      ctx.globalAlpha=Math.min(1,(22-aid)/8);
+      ctx.fillStyle='#bffcd8';
+      ctx.fillRect(x-1,y0-4,3,9);
+      ctx.fillRect(x-4,y0-1,9,3);
+      ctx.globalAlpha=1;
+    }
     const h=y-(crawling?15:[0,1,3,4,7].includes(kind)?26:34);
     if(!tracked && (phase==='setup' || phase==='paused')) drawCondition(a,h-1);
   }
@@ -345,9 +376,14 @@ function draw() {
       ctx.fillRect(a.sx-4+row,top+row+1,9-2*row,1);
     }
   }
-  for(const a of actors) { arrow(a,tick); tracer(a,tick); }
+  for(const a of actors) {
+    if(fxTick-state[a.i+8]<10) arrow(a,fxTick);
+    tracer(a,fxTick);
+  }
+  Ordnance.draw(ctx,fxTick);
   for(const p of dust) {
-    const dt=tick-p.t;
+    const dt=fxTick-p.t;
+    if(dt>13) continue;
     const [x,y]=screenAt(p.x,p.y);
     ctx.fillStyle=p.color;
     ctx.fillRect(Math.round(x+dt*p.dx),Math.round(y-11+dt*p.dy+.12*dt*dt),dt<7?2:1,2);
@@ -383,6 +419,7 @@ function setupControls() {
   prepareWorks();
   Camera.setup();
   start.onclick=toggleBattle;
+  $('#review').onclick=()=>{ $('#outcome').hidden=true; Camera.fit(); };
   $('#map').onclick=()=>maps.showModal();
   const wind=$('#wind');
   function updateWeather() {

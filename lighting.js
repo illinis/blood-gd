@@ -53,7 +53,7 @@ const Lighting = (() => {
       const [shear,depth]=slope(field,a,c,s);
       const dx=socket.x*a.dir, dy=socket.y*2;
       const x=a.sx+dx, y=a.sy+Math.round(shear*dx+depth*dy);
-      const light={x,y,shear,depth,flame:a.sy+socket.flame,t,flicker,carrier:a};
+      const light={x,y,shear,depth,flame:a.sy+socket.flame+(a.cowering?5:0),t,flicker,carrier:a};
       lights.push(light);
       const cell=Math.floor(x/radius)+Math.floor(y/tilt/radius)*256;
       if(!cells.has(cell)) cells.set(cell,[]);
@@ -93,7 +93,7 @@ const Lighting = (() => {
 
   const silhouettes=new WeakMap();
   function shadowOf(a) {
-    const sprite=Troops.pose(a.side,a.kind,0,false,a.view,a.wound,a.status===2);
+    const sprite=Troops.pose(a.side,a.kind,0,false,a.view,a.wound,a.status===2,a.cowering);
     if(silhouettes.has(sprite)) return silhouettes.get(sprite);
     const shadow=document.createElement('canvas');
     shadow.width=sprite.width;

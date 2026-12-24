@@ -12,6 +12,8 @@ priv fn human(kind: u64) -> bool {
     mortal(kind) && kind != 7 && kind != 13 && kind != 15
 }
 
+priv fn panic_duration(courage: f32) -> f32 { 35.0f32 + courage * 20.0f32 }
+
 // World exposure is queued before anyone moves, in the same units as damage.
 // Falling into a hollow and being overtaken by a collapsing slip face are
 // distinct from simply walking on high ground.
@@ -32,10 +34,10 @@ priv fn exposure(mut s: [f32], i: u64) {
     }
 }
 
-priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32]) {
+priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32], heads: [u32], links: [u32]) {
     let sign = if s[i + 4] == 0.0 { -1.0f32 } else { 1.0f32 }
     let crawl = s[i + 16] == 2.0
-    let pace = if crawl { 0.33f32 } else { 0.83f32 }
+    let pace = if crawl { 0.33f32 } else { 0.95f32 }
     let x = s[i]
     let y = s[i + 1]
     let dx = sign * 940.0f32 - x
@@ -56,6 +58,34 @@ priv fn retreat(mut s: [f32], i: u64, j: u64, mut motion: [f32]) {
                 nearest = d
             }
         }
+        // A steady officer can draw a broken file back to the line.
+        let cell = sector(x, y)
+        for row in 0..3u64 {
+            let left = cell - 27 + row * 26
+            for col in left..left+3 {
+                let link = heads[col]
+                while link != 0 {
+                    let k = slot(link.to_u64() - 1)
+                    link = links[link.to_u64() - 1]
+                    if s[k + 5] != 17.0 || s[k + 4] != s[i + 4] || s[k + 16] != 0.0 { continue }
+                    let vx = s[k] - x
+                    let vy = s[k + 1] - y
+                    let d = vx * vx + vy * vy
+                    if d > 6400.0 || d >= nearest { continue }
+                    s[brain(j)] = 1.0f32 - d / 6400.0f32
+                    dx = if d < 625.0 { 0.0f32 } else { vx }
+                    dy = if d < 625.0 { 0.0f32 } else { vy }
+                    nearest = d
+                }
+            }
+        }
+        if (s[i + 13].to_u32() & 2u32) != 0 { pace *= 0.42 }
+        // Bolt in uneven bursts, veering around the straight retreat line.
+        let wave = std.f32.sin(s[26] * 0.24f32 + s[i + 22] * 91.0f32)
+        pace *= 0.8f32 + 0.37f32 * wave * wave
+        let side = dx * wave * 0.68f32
+        dx -= dy * wave * 0.68f32
+        dy += side
     }
     let d = std.f32.max(1.0f32, std.f32.sqrt(dx * dx + dy * dy))
     motion[2 * j] = dx / d * pace
@@ -78,13 +108,14 @@ priv fn injure(mut s: [f32], i: u64, kind: u64) {
     if mask != s[i + 13].to_u32() { s[47] += 1.0 }
 }
 
-priv fn resolve(mut s: [f32], i: u64) {
+priv fn resolve(mut s: [f32], i: u64, j: u64) {
     if s[i + 2] <= 0.0 {
         s[i + 10] = 0.0
         return
     }
     let team = s[i + 4].to_u64()
     let kind = s[i + 5].to_u64()
+    let b = brain(j)
     // A crawling soldier remains a living target. Reaching the map edge
     // cannot end combat. Untreated critical wounds bleed out within 8 s.
     let bleeding = if s[i + 16] == 2.0 { s[i + 3] * (0.22f32 / 240.0f32) } else { 0.0f32 }
@@ -93,6 +124,13 @@ priv fn resolve(mut s: [f32], i: u64) {
         if s[i + 10] > 0.0 || s[i + 18] >= 1.0 { s[i + 9] = s[26] }
         s[i + 2] = std.f32.max(0.0f32, s[i + 2] - damage)
         injure(mut s, i, kind)
+    }
+    if s[b + 5] > 0.0 {
+        if s[i + 2] > 0.0 {
+            s[i + 2] = std.f32.min(s[i + 3], s[i + 2] + s[b + 5])
+            s[i + 12] *= 0.4
+        }
+        s[b + 5] = 0.0
     }
     if s[i + 2] <= 0.0 {
         // Death from sand is counted separately from a combat kill.
@@ -107,20 +145,29 @@ priv fn resolve(mut s: [f32], i: u64) {
         let fraction = s[i + 2] / s[i + 3]
         let afraid = s[i + 16] == 1.0
         let sheltered = s[i + 14] > 0.0
+        let order = s[52 + team]
+        let support = s[b]
         let recovery = if sheltered || afraid { 0.011f32 } else { 0.0024f32 }
+        recovery += support * 0.004f32
+        if order == 3.0 { recovery += 0.004 }
         let dune = std.f32.clamp((s[i + 19] - 80.0f32) / 60.0f32, 0.0f32, 1.0f32)
         let pressure = if sheltered { 0.0f32 } else { s[35] * 0.0022f32 + dune * 0.008f32 }
-        let shock = damage / s[i + 3] + s[i + 21]
+        let shock = (damage / s[i + 3] + s[i + 21]) * (1.0f32 - support * 0.38f32)
         s[i + 12] = std.f32.clamp(s[i + 12] + pressure + shock - recovery, 0.0f32, 1.0f32)
         if fraction <= 0.22 && human(kind) {
             s[i + 16] = 2.0
-        } else if afraid && s[26] >= s[i + 15] {
+        } else if afraid && (s[26] >= s[i + 15] || (support > 0.7 && s[26] + 22.0f32 >= s[i + 15])) {
             s[i + 16] = 0.0
             s[i + 12] = 0.1
         } else if !afraid && s[i + 12] >= s[i + 22] {
             s[i + 16] = 1.0
-            s[i + 15] = s[26] + 35.0f32 + s[i + 22] * 20.0f32
+            s[i + 15] = s[26] + panic_duration(s[i + 22])
             s[48] += 1.0
+        } else if !afraid && human(kind) && s[i + 21] >= 0.08 && s[26] - s[b + 1] > 36.0 {
+            // Short involuntary flinch at a near miss, a fallen comrade or
+            // an explosion. The refractory interval prevents stun locks.
+            let duration = (1.0f32 - s[i + 22]) * 21.0f32 * (1.0f32 - 0.6f32 * support)
+            s[b + 1] = s[26] + duration
         }
     }
     s[i + 10] = 0.0

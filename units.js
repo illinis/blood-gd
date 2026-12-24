@@ -16,6 +16,7 @@ const Troops = (() => {
     blue: ['8eb9d9','4b83b3','325c8e'], navy: ['39648b','264467','182c48'],
     red: ['ee9072','c4513d','922f2a'], wine: ['983c32','712b27','481e1d'],
     slate: steel, fur: steel, olive: ['89856a','625e4d','474437'],
+    sage: ['9ec6b4','578275','325650'], gilt:['f3d791','be9550','8e6335'],
     aether: ['daf7eb','a1dcdb','4c8d9e'], ember: ['fff5b9','ffb334','ef6020']
   };
   const poses = new Map();
@@ -31,7 +32,7 @@ const Troops = (() => {
 
   // A wounded rider retains the uniform but leaves the horse to crawl.
   const ARM=1, LEG=2, HEAD=4;
-  function render(team, kind, gait, attack, view, wound, crawling, detached=0) {
+  function render(team, kind, gait, attack, view, wound, crawling, detached=0, cowering=false, dead=false) {
     const image = document.createElement('canvas');
     image.width = image.height = size;
     const ctx = image.getContext('2d',{willReadFrequently:true});
@@ -318,6 +319,89 @@ const Troops = (() => {
       box(x-2,y-1,27,2,2,4,'ember');
     }
 
+    function serviceCap() {
+      faceMask();
+      box(3,-4,10,2.5,8,1.8,'steel');
+      box(-4.5,-4.5,15,9.5,9,3,trim);
+      box(-5,-5,16,10,10,1,'gilt');
+      box(-4.5,-5.5,17,10.5,11,3,cloth);
+      box(-5,-6,19,12,12,2,'mail');
+      box(-4,-5,21,10,10,1,trim);
+      box(5,-4.5,15,4,9,1,'black');
+      box(5,-1.5,16,2,3,3,'gilt');
+      box(6,-1,17,1.8,2,1.5,'bright');
+    }
+
+    function medicHelmet() {
+      faceMask();
+      box(-5,-5,15,12,10,1.5,'mail');
+      box(-5.5,-5,16,11,10,2,'sage');
+      box(-5,-4.7,17,10,9.4,3,'bright');
+      box(-4,-4,19,8,8,2,'bright');
+      box(-1,-4,21,2,8,1,'sage');
+      box(-4,-1,21,8,2,1,'sage');
+      box(-1,-5,17,2,1,4,'sage');
+    }
+
+    // The standard stays on a back harness so losing an arm does not
+    // remove the commander's silhouette, even viewed from behind.
+    function support() {
+      if (kind===18) {
+        box(-6,-4,4,4,8,8,'olive');
+        for (const y of [-3,0,3]) box(-6,y-1,9,2,2,6,'brass');
+        const shoulder=gait && !attack;
+        if (!shoulder) {
+          box(4,-5,-bob,10,9,1.6,'mail');
+          for (const side of [-1,1]) for (let n=0;n<5;n++) {
+            box(12-n*.3,side*(5-n*.7)-1,n*1.6-bob,2,2,2,'steel');
+          }
+        }
+        for (let n=0;n<11;n++) {
+          const x=shoulder ? -8+n*1.65 : 5+n*.64;
+          const z=shoulder ? 8+n*.65 : 1+n*1.32-bob;
+          const y=shoulder ? -7 : -2;
+          const ring=n===1 || n===5 || n===10;
+          const extra=ring ? .7 : 0;
+          box(x-extra,y-extra,z,4+2*extra,4+2*extra,2.1,ring?'steel':'mail');
+          if (n===10) {
+            box(x+.6,y+.6,z+2,3,3,.5,'black');
+            if (attack) box(x+1,y+.5,z+2,2.5,3,4,'ember');
+          }
+        }
+        if (!lostArm) box(0,-5,6,7,2,3,'leather');
+        box(1,2,7,6,3,3,trim);
+        return;
+      }
+      if (kind===17) {
+        box(-4,-4,2,3,8,7,trim);
+        box(-5,-3,5,2,2,31,'oak');
+        box(-5.5,-3.5,34,3,3,3,'gilt');
+        for (let n=0;n<6;n++) {
+          const z=24+Math.round(Math.sin(gait+n*.7));
+          box(-7-n*2,-3,z+n*.5,2.1,1.5,10-n*.5,cloth);
+          box(-7-n*2,-3.3,z+9,2.1,2,1,'gilt');
+          if (n>=1 && n<=4) box(-7-n*2,-3.4,z+4+Math.abs(3-n),2.1,2,2,'bright');
+        }
+        for (const side of [-1,1]) {
+          if (side<0 && lostArm) continue;
+          box(-2,side*4.8-1.6,10,6,3.2,2,'gilt');
+          box(-1,side*5-1,7,2,2,4,'gilt');
+        }
+      } else {
+        box(-7,-4.5,4,4,9,9,'sage');
+        box(-7.4,-4,8,1,8,2,'bright');
+        box(-7.4,-1,5,1,2,8,'bright');
+        box(-7,-5,12,4,10,2,'bright');
+        if (!lostArm) box(-1,-5.7,7,4,2,3,'bright');
+      }
+      const y=lostArm?3:-4.5;
+      box(1,y,7,6,2.4,3,trim);
+      box(6,y,7,2.5,2.4,3,'leather');
+      box(7,y,8,2,2,4,'black');
+      box(7,y,10,attack?9:6,2,2.5,'steel');
+      if (attack) box(16,y,10,4,2.5,2.5,'ember');
+    }
+
     // The head is a submodel shared by upright, prone and detached poses.
     function head() {
       if (mage) {
@@ -342,7 +426,9 @@ const Troops = (() => {
           box(-10,-1,24,3,2,2,'steel');
           box(-1,-4.5,18,2,1,2,glow);
         }
-      } else if (archer || crossbow) hood();
+      } else if (kind===17) serviceCap();
+      else if (kind===19) medicHelmet();
+      else if (archer || crossbow) hood();
       else helmet();
     }
 
@@ -388,6 +474,109 @@ const Troops = (() => {
       }
     }
 
+    // Drop to one knee, hunch into the shoulders and shield the helmet.
+    // Mounted riders bend forward over the saddle instead.
+    function duck() {
+      if (mounted) horse();
+      else oz=-4;
+      if (!lostLeg) {
+        box(-7,-4,4,9,3,2,pants);
+        box(-8,-4,4,3,3,3,'black');
+      }
+      box(-2,1,5,8,3,3,pants);
+      box(3,1,4,5,3,1.8,'black');
+      box(-4,-4,5,8,8,4,trim);
+      box(-2,-4.5,7,8,9,4,cloth);
+      if (!lostArm) {
+        box(-2,-6,8,6,2.5,3,trim);
+        box(2,-6,9,2.5,2.5,5,'leather');
+      } else box(-1,-5,9,3,2,2,'wound');
+      box(1,3,8,6,3,3,trim);
+      if (kind===12) {
+        box(6,2,7,5,3,4,'leather');
+        box(torchX-1,torchY-1,4,2,2,15,'oak');
+        box(torchX-2,torchY-2,16,4,4,5,'black');
+        box(torchX-3,torchY-3,19,6,6,2,'iron');
+        box(torchX-2,torchY-2,21,4,4,5,'ember');
+      }
+      ox+=3.5;
+      oz-=2.5;
+      head();
+    }
+
+    // Each collapsed pose has its own ground contacts. Fallen cavalry lie
+    // beside the mount, and a missing limb stays absent in the final pose.
+    function remains() {
+      if ([7,8,10,11,13,14,15,16].includes(kind)) {
+        drawWreck({kind,box,trim});
+        return;
+      }
+      if (mounted) {
+        const hide=dragoon?'fur':'coat';
+        box(-11,2,.3,19,8,6,hide);
+        box(-6,2,1,10,9,6,trim);
+        box(-6,6,6,10,2,1,'leather');
+        for (const x of [-8,4]) {
+          box(x,7,0,3,8,3,hide);
+          box(x-2,13,0,4,3,2,'black');
+        }
+        box(6,4,1,8,6,4,hide);
+        box(12,3,1,5,5,4,'leather');
+        box(-15,5,0,5,3,3,'mane');
+        oy=-5;
+      }
+      const faceUp=view!==1;
+      const bent=view===-1;
+      for (const side of [-1,1]) {
+        const y=side*2-1.5;
+        if (side<0 && lostLeg) {
+          box(-8,y,.1,4,3,2,pants);
+          box(-9,y,.1,1,3,2,'wound');
+        } else {
+          const offset=bent && side>0 ? 3 : 0;
+          box(-11+offset,y,.2,7-offset,3,2.5,pants);
+          box(-15+offset,y+side*1.4,.2,6,3,2,pants);
+          box(-16+offset,y+side*2,.1,3,3,3,'black');
+        }
+        if (side<0 && lostArm) {
+          box(1,-5,.3,2,2,1.5,'wound');
+          continue;
+        }
+        const raised=faceUp && side<0;
+        const armY=side*(raised?7:6)-1.4;
+        box(0,side*4-1.5,.1,3,3,2.8,trim);
+        box(raised?1:-4,armY,.2,6,2.8,2,'leather');
+        box(raised?6:-6,armY,.1,3,2.6,2,'muzzle');
+      }
+      box(-6,-3.5,.1,11,7,3.3,trim);
+      box(-5,-3.4,3,9,6.8,1.5,cloth);
+      box(-4,-3.7,.2,2,7.4,4.6,'leather');
+      if (faceUp) {
+        box(-4,-1,4.7,2,2,1,'brass');
+        box(1,-2,4,2,3,1,'wound');
+      } else box(-2,-3,4,5,6,1.2,'olive');
+      // A few distinctive pieces of equipment at the body's side.
+      if (kind===17) {
+        box(-16,7,.1,25,1,1,'oak');
+        box(-15,7.5,.1,10,6,1,trim);
+        box(-14,8,.8,2,5,.8,'gilt');
+      } else if (kind===18) {
+        box(-6,8,.1,15,4,3,'mail');
+        box(7,7.5,.1,2,5,4,'steel');
+      } else if (kind===12 || gunner || archer || crossbow) {
+        box(-9,8,.1,13,2,1.3,'leather');
+        box(3,8,.1,kind===12?4:7,2,2,'mail');
+      }
+      if (lostHead) box(4,-2,.2,2,4,3,'wound');
+      else {
+        scale=mage ? .58 : .64;
+        ox=7;
+        oy+=faceUp ? -1.4 : 1;
+        oz=.1-10*scale;
+        head();
+      }
+    }
+
     function detachedPart() {
       if (detached===HEAD) head();
       else if (detached===LEG) {
@@ -402,9 +591,11 @@ const Troops = (() => {
       }
     }
 
-    if (detached) detachedPart();
+    if (dead) remains();
+    else if (detached) detachedPart();
     else if (crawling) prone();
-    else if (kind>=6 && kind!==12 && !(mage && wound)) {
+    else if (cowering) duck();
+    else if (kind>=6 && kind<=16 && kind!==12 && !(mage && wound)) {
       drawSpecial({kind,box,gait,attack,view,cloth,trim,bob,stride});
     } else {
       uniform();
@@ -418,12 +609,24 @@ const Troops = (() => {
         box(7,1,20,4,4,4,kind===9?'ember':'aether');
         if (!lostArm) box(1,-5,7,5,2.5,3,'brass');
       } else if (kind===12) torchbearer();
+      else if (kind>=17) support();
       else if (archer) bow();
       else if (crossbow) arbalest();
       else if (gunner) rifle();
       else guard();
     }
 
+    // Fade sunlit faces on the ground to distinguish bodies from combatants.
+    if (dead) {
+      for (let p=0;p<colors.length;p++) {
+        const c=colors[p];
+        if (!c) continue;
+        const r=12+Math.floor((c&255)*.49);
+        const g=7+Math.floor(((c>>>8)&255)*.46);
+        const b=9+Math.floor(((c>>>16)&255)*.46);
+        colors[p]=0xff000000 | b<<16 | g<<8 | r;
+      }
+    }
     // Ink only the silhouette, leaving internal edges lit by the three faces.
     for (let p=1;p<colors.length-1;p++) {
       if (!colors[p] && (depths[p-1]>-Infinity || depths[p+1]>-Infinity ||
@@ -433,16 +636,24 @@ const Troops = (() => {
     return image;
   }
 
-  function pose(team, kind, gait=0, attack=false, view=0, wound=0, crawling=false) {
-    if (kind===7 || kind===8 || kind===10 || kind===11 || kind>=13) {
+  function pose(team, kind, gait=0, attack=false, view=0, wound=0, crawling=false, cowering=false) {
+    if (kind===7 || kind===8 || kind===10 || kind===11 || (kind>=13 && kind<=16)) {
       wound=0;
-      crawling=false;
+      crawling=cowering=false;
     }
     if (wound&HEAD) gait=0;
-    if (crawling || (wound&HEAD)) attack=false;
+    if (crawling || (wound&HEAD)) cowering=false;
+    if (cowering) gait=0;
+    if (crawling || cowering || (wound&HEAD)) attack=false;
     const key=team | (kind<<1) | (gait<<6) | (attack<<9) | ((view+1)<<10) |
-      (wound<<12) | (crawling<<15);
-    if (!poses.has(key)) poses.set(key,render(team,kind,gait,attack,view,wound,crawling));
+      (wound<<12) | (crawling<<15) | (cowering<<16);
+    if (!poses.has(key)) poses.set(key,render(team,kind,gait,attack,view,wound,crawling,0,cowering));
+    return poses.get(key);
+  }
+
+  function fallen(team,kind,view,wound) {
+    const key=(1<<17) | team | (kind<<1) | ((view+1)<<10) | (wound<<12);
+    if (!poses.has(key)) poses.set(key,render(team,kind,0,false,view,wound,false,0,false,true));
     return poses.get(key);
   }
 
@@ -495,5 +706,5 @@ const Troops = (() => {
       Math.round((canvas.height-h*zoom)/2),Math.round(w*zoom),Math.round(h*zoom));
     ctx.restore();
   }
-  return {pose, part, portrait, torchOffset, origin, ground};
+  return {pose, fallen, part, portrait, torchOffset, origin, ground};
 })();

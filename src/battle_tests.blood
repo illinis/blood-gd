@@ -1,9 +1,9 @@
 namespace skirmish
 
 test "guards approach the reported sector, then lock onto visible enemies" {
-    let s = [0.0f32; 24136]
-    s[64] = 1.0
-    s[81] = 1.0
+    let s = [0.0f32; 73538]
+    s[60] = 1.0
+    s[80] = 1.0
     s[24] = 7.0
     assert battle(mut s, 0) == 0i32
     let blue = slot(0)
@@ -21,9 +21,9 @@ test "guards approach the reported sector, then lock onto visible enemies" {
 }
 
 test "simultaneous lethal strikes are a draw" {
-    let s = [0.0f32; 24136]
-    s[64] = 1.0
-    s[81] = 1.0
+    let s = [0.0f32; 73538]
+    s[60] = 1.0
+    s[80] = 1.0
     assert battle(mut s, 0) == 0i32
     s[slot(0)] = -12.0
     s[slot(1)] = 12.0
@@ -37,9 +37,9 @@ test "simultaneous lethal strikes are a draw" {
 }
 
 test "arrows travel ten ticks before impact" {
-    let s = [0.0f32; 24136]
-    s[65] = 1.0
-    s[81] = 1.0
+    let s = [0.0f32; 73538]
+    s[61] = 1.0
+    s[80] = 1.0
     assert battle(mut s, 0) == 0i32
     let archer = slot(0)
     let target = slot(1)
@@ -57,13 +57,13 @@ test "arrows travel ten ticks before impact" {
 }
 
 test "reject invalid rosters before writing unit data" {
-    let s = [0.0f32; 24136]
-    s[64] = 501.0
+    let s = [0.0f32; 73538]
+    s[60] = 501.0
     assert battle(mut s, 0) == -1i32
-    s[64] = 1.5
+    s[60] = 1.5
     assert battle(mut s, 0) == -1i32
-    s[64] = 1.0
-    s[81] = 500.0
+    s[60] = 1.0
+    s[80] = 500.0
     s[97] = 1.0
     assert battle(mut s, 0) == -1i32
     assert s[25] == 0.0
@@ -71,10 +71,10 @@ test "reject invalid rosters before writing unit data" {
 }
 
 test "torchlight restores night sight until the carrier crawls" {
-    let s = [0.0f32; 24136]
-    s[76] = 1.0
-    s[78] = 1.0
-    s[81] = 1.0
+    let s = [0.0f32; 73538]
+    s[72] = 1.0
+    s[74] = 1.0
+    s[80] = 1.0
     assert battle(mut s, 0) == 0i32
     let carrier = slot(0)
     let rail = slot(1)
@@ -85,7 +85,7 @@ test "torchlight restores night sight until the carrier crawls" {
     s[rail + 1] = 0.0
     s[enemy] = 90.0
     s[enemy + 1] = 0.0
-    s[26] = 259.0
+    s[26] = 779.0
     assert battle(mut s, 1) == 0i32
     assert s[rail + 23] > 0.8 && s[rail + 7] == 2.0
     s[carrier + 2] = 1.0
@@ -95,9 +95,9 @@ test "torchlight restores night sight until the carrier crawls" {
 }
 
 test "the last crawling soldier must die before defeat" {
-    let s = [0.0f32; 24136]
-    s[64] = 1.0
-    s[81] = 1.0
+    let s = [0.0f32; 73538]
+    s[60] = 1.0
+    s[80] = 1.0
     assert battle(mut s, 0) == 0i32
     let blue = slot(0)
     s[blue] = -915.0

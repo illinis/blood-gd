@@ -1,0 +1,89 @@
+namespace skirmish
+
+// Each placed mine stores x, y, owning team + 1 and detonation tick.
+// Each mortar has one shell slot, since flight is shorter than its cooldown.
+// Store an impact point, not a target ID. A shell can miss a moving column
+// and still arrive if its crew dies.
+priv fn ordnance_reset(mut s: [f32]) {
+    for k in 56..60u64 { s[k] = 0.0 }
+    for n in 0..24u64 { s[24139 + n * 4] = 0.0 }
+    for k in 63538..67538u64 { s[k] = 0.0 }
+}
+
+priv fn mortar_fire(mut s: [f32], j: u64, foe: u64) {
+    let i = slot(j)
+    let dest = slot(foe)
+    let shell = 63538u64 + j * 4
+    let dark = s[36] * (1.0f32 - s[i + 23])
+    let indirect = if s[i + 7] < 0.0 { 18.0f32 } else { 0.0f32 }
+    let wounded = if (s[i + 13].to_u32() & 1u32) != 0 { 11.0f32 } else { 0.0f32 }
+    let scatter = indirect + wounded + s[35] * 28.0f32 + dark * 9.0f32
+    let u = roll(mut s) * 2.0f32 - 1.0f32
+    let v = roll(mut s) * 2.0f32 - 1.0f32
+    s[shell] = s[dest] + u * scatter
+    s[shell + 1] = s[dest + 1] + v * scatter
+    s[shell + 2] = s[26]
+    s[shell + 3] = s[26] + 24.0f32
+    s[44] += 1.0
+    s[56] += 1.0
+}
+
+// Like ordinary strikes, blast damage is queued for simultaneous resolution.
+// Both armies take damage. Soldiers farther out can still panic at the noise.
+priv fn blast(mut s: [f32], x: f32, y: f32, radius: f32, power: f32) {
+    for j in 0..s[25].to_u64() {
+        let i = slot(j)
+        if s[i + 2] <= 0.0 { continue }
+        let dx = s[i] - x
+        let dy = s[i + 1] - y
+        let d2 = dx * dx + dy * dy
+        if d2 >= 4.0f32 * radius * radius { continue }
+        let distance = std.f32.sqrt(d2) / radius
+        let cover = s[i + 14]
+        let factor = if cover == 1.0 { 0.32f32 } else if cover == 2.0 { 0.62f32 } else { 1.0f32 }
+        s[i + 21] += (2.0f32 - distance) * 0.24f32 * factor
+        if distance < 1.0 {
+            s[i + 10] += power * (1.0f32 - distance) * factor
+            if cover > 0.0 { s[46] += 1.0 }
+            s[59] += 1.0
+        }
+    }
+}
+
+priv fn ordnance_tick(mut s: [f32]) {
+    for n in 0..24u64 {
+        let p = 24136u64 + n * 4
+        if s[p + 2] == 0.0 || s[p + 3] > 0.0 { continue }
+        let blue = s[p + 2] == 1.0
+        let start = if blue { s[32].to_u64() } else { 0u64 }
+        let end = if blue { s[25].to_u64() } else { s[32].to_u64() }
+        let x = s[p]
+        let y = s[p + 1]
+        for j in start..end {
+            let i = slot(j)
+            if s[i + 2] <= 0.0 { continue }
+            let dx = s[i] - x
+            let dy = s[i + 1] - y
+            if dx * dx + dy * dy <= 324.0 {
+                s[p + 3] = s[26]
+                s[57] += 1.0
+                blast(mut s, x, y, 42.0f32, 70.0f32)
+                break
+            }
+        }
+    }
+    if s[56] == s[58] { return }
+    for j in 0..s[25].to_u64() {
+        let p = 63538u64 + j * 4
+        if s[p + 3] != s[26] { continue }
+        let x = s[p]
+        let y = s[p + 1]
+        let hits = s[59]
+        blast(mut s, x, y, 44.0f32, stats(18).damage * 1.5f32)
+        if hits == s[59] {
+            s[45] += 1.0
+            s[slot(j) + 17] = s[p + 2]
+        }
+        s[58] += 1.0
+    }
+}

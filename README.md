@@ -8,22 +8,33 @@ Open [index.html](index.html) in a modern browser. The compiled Blood simulation
 2. **Build each army.** Click the number next to Blue Army or Red Army to scale its current mix to 50, 100, 250 or 500 troops and reapply its formation. Open a troop card to type an exact count for each type. The ± buttons adjust by one, or by ten with Shift. Each army needs 1–500 troops, in any combination.
 3. **Choose each side’s formation** from the Ranks menu. Ranks forms an isometric block, Line spreads the front, Wedge leads with a spearhead, and Column forms a narrow advance. Applying a formation replaces only that side’s manual placements.
 4. **Fine-tune positions** by dragging troops on your half of the battlefield. Shift-drag moves all units of that type. Drag a flag to move the entire army. On a touchscreen you can tap a unit, flag or the move icon beside a unit type, then tap the destination. The outlined area shows the deployment zone.
-5. **Place cover** with the shovel button. Choose a trench or sandbags and click the ground. Either army can occupy a position. Blue shields mark protected troops. You can place six defenses on each side. Reopen Cover to undo or clear them.
+5. **Open Fieldworks** to place up to six trenches or sandbag walls and twelve mines on each half. Both armies can use cover. Each mine belongs to the army on its half of the field. Tap to lay multiple mines, then tap Fieldworks or press Escape to finish. Reopen the menu to undo or clear placements.
 6. **Start Battle** to let both armies fight automatically. The deployment controls disappear. The counters include everyone still alive, even wounded or panicked troops. The battle ends when one side reaches zero. Both sides reaching zero in the same tick is a draw.
 
 ## Watch a battle
 
 Scroll, pinch or use **+** and **−** to zoom. Drag open ground or hold **WASD** to pan. During deployment you can also drag with the right or middle mouse button to pan over a formation.
 
-**Click or tap a living soldier** during combat or while paused. The camera zooms in and follows them with a small health bar. Drag away, press **Escape** or tap the soldier again to stop tracking. Press **0** or the frame button between − and + to bring both armies into view. Pause to inspect morale and cover markers or access sound, help and fullscreen.
+**Click or tap a living soldier** during combat or while paused. The camera zooms in and follows them with a small health bar. Drag away, press **Escape** or tap the soldier again to stop tracking. Press **0** or the frame button between − and + to bring both armies into view. Pause to see orders, morale and cover markers or access sound, help and fullscreen.
+
+Choose **Inspect battlefield** after the fight to examine the ground. Bodies, blood trails, debris, wrecks and blast marks stay where they fell until a reset or rematch. Blood darkens as it dries. A rematch restores the original deployment and rearms placed mines.
+
+### Support
+
+Each default army fields one general, two mortar crews and two field medics. Open **Support** to change their numbers or positions.
+
+- **Generals** order an advance before contact, direct flanking movements when enemies come into view and call a rally when the line starts breaking. Panicked troops can regroup near an officer. Losing a general shocks nearby allies.
+- **Field medics** seek wounded allies, kneel and use a dressing to restore up to 12 health and reduce fear. Each medic carries two dressings. Critically wounded soldiers cannot be treated.
+- **Mortar crews** fire at reported positions, including beyond direct sight. A round takes 0.8 seconds to arrive, so a moving target can escape the blast. Crews use sidearms at close range.
+- **Mines** detonate once when an enemy enters the marked circle. Mines and mortar shells can injure either army. Cover reduces blast damage and shock.
 
 ## Surviving Dustfall
 
-- **Shifting sand.** Both battlefields span 1,830 by 858 ground units. In the desert, wind carries sand across a simulated heightfield ten times per second. Erosion opens hollows and deposits their sand in new ridges. High dunes and hollows slow movement. Deep pits and collapsing slip faces can bury soldiers from either army. Turning off the storm stops lethal erosion and leaves a gentle drift.
-- **Sight and aim.** The readouts show sight relative to clear daylight and the base chance to land a ranged hit. Troops outside visual range can approach a reported sector but cannot fire at unseen enemies. Storms and darkness reduce both sight and accuracy. At 1x speed, a game day takes 12 seconds. Battles start at 06:00.
+- **Shifting sand.** Both battlefields span 1,830 by 858 ground units. The desert grid updates ten times per second. The storm scours new hollows every 0.8 seconds and deposits sand in ridges. High dunes and hollows slow movement. Deep pits and collapsing slip faces can bury soldiers from either army. Turning off the storm stops lethal erosion and leaves a gentle drift.
+- **Sight and aim.** The readouts show sight relative to clear daylight and the base chance to land a ranged hit. Storms and darkness reduce both sight and accuracy. At 1x speed, each 36-second cycle has 18 seconds of daylight and 18 seconds of night including twilight. Battles start at 06:00.
 - **Cover.** Trenches cut ranged damage by 58% and sand damage by 80%. Sandbags cut these by 42% and 45%. Ranged units hold their ground in cover for up to eight seconds before advancing if the enemy stays out of reach.
-- **Torchlight.** Torchbearers improve night sight and aim within 80 ground units. The benefit falls with distance, applies to both armies and stops when the bearer starts crawling or dies. Wind still limits visibility.
-- **Fear.** Towering dunes, injuries and nearby deaths can make troops panic. An exclamation mark indicates retreat. Troops regroup after seeking shelter or falling back. Machines and rune golems never panic.
+- **Torchlight.** Formations place the first torch near the center, then spread the others across the biggest gaps. Bearers try to stay alongside other troops. Their flames improve night sight and aim for either side within 80 ground units. The effect fades with distance and stops when a bearer starts crawling or dies.
+- **Fear.** Towering dunes, injuries, explosions and nearby deaths can make troops panic. Soldiers duck, scramble, stagger or bolt toward cover. Witnessing a rout can scare nearby allies. An exclamation mark indicates retreat. Machines and rune golems never panic.
 - **Wounds.** Arm loss reduces damage and aim. Leg loss slows movement. Head loss is fatal. Soldiers at 22% health or less stop attacking, dismount if necessary and crawl toward home. They remain targets even at the map edge and bleed out within eight seconds.
 
 | Troop card | Units and roles |
@@ -34,6 +45,7 @@ Scroll, pinch or use **+** and **−** to zoom. Drag open ground or hold **WASD*
 | Mages | Storm mages counter machines and fire mages counter beasts. |
 | Beasts | Dire wolves rush the front. Dune scorpions strike with pincers. Rune golems and sand wyrms absorb damage in close combat. |
 | Machines | Tanks carry machine guns and walkers have twin guns. Rail crawlers fire powerful long-range shots. Pulse sentries fire rapid beams. |
+| Support | Generals command the line, mortar crews provide indirect fire and field medics treat the wounded. |
 
 | Control | Action |
 | --- | --- |
@@ -66,7 +78,8 @@ The optional desktop and touch test uses Playwright and Chromium. With `playwrig
 
 - [battle.blood](src/battle.blood) places formations, plans simultaneous movement and tracks projectiles at 30 ticks per second. Troops search adjacent sectors for enemies and torchlight, and share reports of distant enemies. Replaying the same setup, cover, seed and weather inputs reproduces a battle.
 - [desert.blood](src/desert.blood) transports sand on a 161 by 121 grid, conserves displaced material, and sets sight distance and the time of day. [morale.blood](src/morale.blood) handles burial, limb injuries, panic, retreat and bleeding.
-- [terrain.js](terrain.js) shades the same grid that troops move across. [cover.js](cover.js) draws fortifications, and [battlefield.js](battlefield.js) handles placement, lighting and injury effects.
+- [command.blood](src/command.blood) distributes torches and selects orders. [ordnance.blood](src/ordnance.blood) resolves timed shell impacts, mines and blast damage. [ordnance.js](ordnance.js) draws their flight, smoke, flashes and scorch marks.
+- [terrain.js](terrain.js) shades the same grid that troops move across. [cover.js](cover.js) draws fortifications, [battlefield.js](battlefield.js) handles placement and time of day, and [aftermath.js](aftermath.js) keeps fallen troops and blood anchored to the shifting ground.
 - [build.mjs](build.mjs) compiles the exported Blood function to WebAssembly and embeds the bytes in a classic script for offline loading.
 - [game.js](game.js) runs the clock, controls and combat effects. [camera.js](camera.js) controls zoom, pan and tracking. [deployment.js](deployment.js) writes player positions into Blood’s shared memory before the first tick.
 - [lighting.js](lighting.js) projects flickering pools of light onto local dune slopes, shades voxel faces and casts silhouettes away from the strongest nearby torch.

@@ -11,10 +11,11 @@ priv fn sand_roll(mut s: [f32]) -> f32 {
 
 priv fn climate(mut s: [f32]) {
     let tick = s[26].to_u64()
-    // A day begins at dawn. Twelve seconds per cycle at normal speed.
-    s[39] = s[26] / 360.0f32
-    let t = (tick % 360).to_f32()
-    let night = std.f32.clamp((90.0f32 - std.f32.abs(t - 260.0f32)) / 43.0f32, 0.0f32, 1.0f32)
+    // Start at 06:00. The sun sets at 18:00 and rises again after 36s.
+    let cycle = 1080u64
+    s[39] = s[26] / cycle.to_f32()
+    let t = (tick % cycle).to_f32()
+    let night = std.f32.clamp((270.0f32 - std.f32.abs(t - 810.0f32)) / 108.0f32, 0.0f32, 1.0f32)
     let surge = std.f32.abs((tick % 139).to_f32() - 69.0f32) / 70.0f32
     s[35] = if s[33] == 1.0 && s[34] == 1.0 { 0.73f32 + 0.27f32 * surge } else { 0.0f32 }
     s[36] = night
@@ -106,7 +107,7 @@ priv fn shift_sand(mut s: [f32]) {
         let row = y * 161
         let north = if y == 0 { 19320u64 } else { row - 161 }
         let south = if y == 120 { 0u64 } else { row + 161 }
-        let speed = 0.006f32 + gust * (0.14f32 + 0.034f32 * std.f32.sin(y.to_f32() * 0.12f32 + s[26] * 0.022f32))
+        let speed = 0.012f32 + gust * (0.28f32 + 0.058f32 * std.f32.sin(y.to_f32() * 0.12f32 + s[26] * 0.022f32))
         for x in 0..161u64 {
             let k = 24576u64 + row + x
             let prev = if x == 0 { k + 160 } else { k - 1 }
@@ -119,7 +120,7 @@ priv fn shift_sand(mut s: [f32]) {
         }
     }
     for k in 24576..44057u64 { s[k] = s[k + 19481] }
-    if gust > 0.0 && tick % 42 == 0 {
+    if gust > 0.0 && tick % 24 == 0 {
         // Scour both halves of the front without looking up any troop positions.
         for t in 0..2u64 {
             let x = 2u64 + (sand_roll(mut s) * 40.0f32).to_u64()

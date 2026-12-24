@@ -3,14 +3,19 @@ import test from 'node:test';
 import '../battle.js';
 
 const module = new WebAssembly.Module(Buffer.from(globalThis.battleWasm, 'base64'));
-const countsAt = 64, header = 100, stride = 24, capacity = 63538;
-const works = 24100, sand = 24576;
+const countsAt = 60, header = 100, stride = 24, capacity = 73538;
+const works = 24100, mine = 24136, sand = 24576, shell = 63538, brain = 67538;
 const blueSlot = header, redSlot = header + stride; // One-on-one scenarios.
-const kinds = 17, hz = 30;
+const kinds = 20, hz = 30;
 const sum = counts => counts.reduce((a, b) => a + b, 0);
 const army = (...counts) => counts.concat(Array(kinds - counts.length).fill(0));
 const mixed = Array(kinds).fill(2);
 const full = Array.from({length:kinds}, (_,i) => Math.floor((500+i)/kinds));
+const platoon = (...types) => {
+  const result=army();
+  for(const kind of types) result[kind]++;
+  return result;
+};
 
 function deploy(blue, red, seed = 1, formations = [0, 0], {desert = false, storm = false} = {}) {
   const api = new WebAssembly.Instance(module, {}).exports;
@@ -132,7 +137,7 @@ test('500 vs 500 use every slot and fight to complete defeat in each formation',
 
 test('invalid rosters and formation choices are rejected', () => {
   const {state, reset} = deploy(army(500), army(1));
-  for (const [at, value] of [[80, 1], [97, 501], [81, -1], [64, 2.5], [30, 4], [31, -1]]) {
+  for (const [at, value] of [[79, 1], [99, 501], [80, -1], [60, 2.5], [30, 4], [31, -1]]) {
     const previous = state[at];
     state[at] = value;
     assert.equal(reset(), -1, `Accepted value ${value} at index ${at}`);
@@ -153,7 +158,7 @@ test('reset reuses the browser buffer without retaining hits or arrows', () => {
   assert.deepEqual(inspect(game.state), smaller);
 });
 
-test('all seventeen classes resolve duels against every opposing class', () => {
+test('all twenty classes resolve duels against every opposing class', () => {
   for (let blue = 0; blue < kinds; blue++) {
     for (let red = 0; red < kinds; red++) {
       const b = army(), r = army();
@@ -203,9 +208,11 @@ test('storm limits target acquisition and causes misses at close range', () => {
   assert.ok(clear[redSlot + 2] < clear[redSlot + 3]);
 });
 
-test('night reduces visibility and accuracy, and daylight returns next cycle', () => {
-  const night = shot({tick: 260, roll: 10});
-  const day = shot({tick: 360, roll: 10});
+test('the 36-second cycle includes longer days and nights and sight recovers at dawn', () => {
+  const night = shot({tick: 810, roll: 10});
+  const day = shot({tick: 1080, roll: 10});
+  assert.equal(shot({tick: 480})[36],0);
+  assert.equal(shot({tick: 960})[36],1);
   assert.ok(night[36] > day[36] && night[37] < day[37]);
   assert.equal(night[45], 1);
   assert.equal(day[45], 0);
@@ -226,7 +233,7 @@ test('a nearby burning torch restores night sight and aim until its carrier fall
       s[torch + 16] = 2;
     }
     s[rail + 6] = 0;
-    s[26] = 259;
+    s[26] = 809;
     s[29] = 10;  // The same roll misses in darkness and hits in torchlight.
     assert.equal(step(), 0);
     return {light:s[rail + 23], target:s[rail + 7], missed:s[45], damage:s[tank + 3] - s[tank + 2]};
@@ -250,6 +257,140 @@ test('both earthwork types reduce damage from incoming fire', () => {
     assert.ok(protectedUnit[redSlot + 2] > open[redSlot + 2]);
     assert.ok(protectedUnit[redSlot + 2] < protectedUnit[redSlot + 3]);
   }
+});
+
+test('torchbearers reach the center and both flanks in every formation', () => {
+  const group=army(43);
+  group[12]=5;
+  for(let f=0;f<4;f++) {
+    const {state:s}=deploy(group,group,17,[f,f]);
+    for(const team of [0,1]) {
+      const units=Array.from({length:48},(_,n)=>header+(team*48+n)*stride);
+      const lights=units.filter(i=>s[i+5]===12);
+      assert.equal(lights.length,5);
+      for(const axis of [0,1]) {
+        const span=indices=>Math.max(...indices.map(i=>s[i+axis]))-Math.min(...indices.map(i=>s[i+axis]));
+        assert.ok(span(lights)>.6*span(units),'Insufficient coverage on axis '+axis+' in formation '+f);
+      }
+    }
+  }
+});
+
+test('only enemies trigger mines, blasts hit both sides once and a rematch rearms them', () => {
+  const {state:s,step,reset}=deploy(platoon(8),platoon(8));
+  s.set([0,0,1,0],mine);
+  s.set([0,0],blueSlot);
+  s.set([120,0],redSlot);
+  assert.equal(step(),0);
+  assert.equal(s[57],0);
+  s.set([10,0],redSlot);
+  assert.equal(step(),0);
+  assert.equal(s[mine+3],2);
+  assert.equal(s[59],2);
+  assert.ok(s[blueSlot+2]<s[blueSlot+3] && s[redSlot+2]<s[redSlot+3]);
+  step();
+  assert.equal(s[57],1);
+  assert.equal(s[59],2);
+  reset();
+  assert.deepEqual([...s.slice(mine,mine+4)],[0,0,1,0]);
+  assert.equal(s[57],0);
+});
+
+test('a general changes orders on contact and under pressure, then leaves a gap when killed', () => {
+  const {state:s,step}=deploy(platoon(0,17),platoon(0));
+  const commander=header+stride;
+  const enemy=header+2*stride;
+  s.set([-70,0],blueSlot);
+  s.set([-100,0],commander);
+  assert.equal(s[52],1);
+  assert.equal(s[53],0);
+  s.set([100,0],enemy);
+  step();
+  step();
+  assert.equal(s[52],2);
+  assert.ok(s[brain]>.5);
+  s[blueSlot+12]=.4;
+  step();
+  assert.equal(s[52],3);
+  s[commander+10]=1000;
+  step();
+  const fear=s[blueSlot+12];
+  step();
+  assert.equal(s[52],0);
+  assert.ok(s[blueSlot+12]>fear);
+  assert.equal(s[brain],0);
+});
+
+test('a nearby casualty makes a guard duck, then resume moving', () => {
+  const {state:s,step}=deploy(army(2),army(1));
+  s.set([-315,0],blueSlot);
+  s.set([-340,0],blueSlot+stride);
+  s[blueSlot+stride+10]=999;
+  step();
+  step();
+  const until=Math.ceil(s[brain+1]), x=s[blueSlot];
+  assert.ok(until>s[26]+1);
+  step();
+  assert.equal(s[blueSlot],x);
+  while(s[26]<until) step();
+  assert.ok(s[blueSlot]>x);
+});
+
+test('a rout startles witnesses once without keeping the whole line in panic', () => {
+  const {state:s,step}=deploy(army(2),army(1));
+  s[blueSlot+10]=38;
+  const fear=blueSlot+stride+12;
+  step();
+  assert.equal(s[blueSlot+16],1);
+  step();
+  const peak=s[fear];
+  assert.ok(peak>0);
+  step();
+  assert.ok(s[fear]<peak);
+});
+
+test('field medics have two treatments and cannot revive a fatal casualty', () => {
+  const {state:s,step}=deploy(platoon(0,19),army(1));
+  const medic=header+stride;
+  for(let use=1;use<=3;use++) {
+    s.set([-350,0,30],blueSlot);
+    s.set([-375,0],medic);
+    s[26]=(use-1)*65;
+    step();
+    assert.equal(s[blueSlot+2],use<=2?42:30);
+    assert.equal(s[brain+6+2],Math.max(0,2-use));
+    if(use<=2) assert.equal(s[brain+4],s[26]);
+  }
+  const battle=deploy(platoon(0,19),army(1));
+  battle.state.set([-350,0,30],blueSlot);
+  battle.state.set([-375,0],medic);
+  battle.state[blueSlot+10]=40;
+  battle.step();
+  assert.equal(battle.state[blueSlot+2],0);
+  assert.equal(battle.state[27],1);
+});
+
+test('a shell lands on its original ground target after its gunner falls', () => {
+  const {state:s,step}=deploy(platoon(18,0),platoon(8,8));
+  const crew=header+stride, first=header+2*stride, second=first+stride;
+  s.set([-400,0],header);
+  s.set([-100,0],crew);
+  s.set([100,0],first);
+  s.set([135,0],second);
+  s[crew+6]=0;
+  assert.equal(step(),0);
+  assert.equal(s[56],1);
+  assert.deepEqual([...s.slice(shell+4,shell+8)],[100,0,1,25]);
+  s[crew+10]=1000;
+  s[first]=300;
+  s[second]=100;
+  while(s[26]<24) assert.equal(step(),0);
+  assert.equal(s[crew+2],0);
+  assert.equal(s[58],0);
+  assert.equal(step(),0);
+  assert.equal(s[58],1);
+  assert.equal(s[first+2],s[first+3]);
+  assert.ok(s[second+2]<s[second+3]);
 });
 
 test('wind moves sand without creating or destroying it', () => {

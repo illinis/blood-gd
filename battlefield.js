@@ -43,8 +43,20 @@ function updateSky() {
 const works=[];
 let building=0, ghost=null;
 function syncWorks() {
-  state.fill(0,worksAt,worksAt+36);
-  works.forEach(({type,x,y},n)=>state.set([type,x,y],worksAt+n*3));
+  // One ordered placement history, separate regions for shelter and mines.
+  state.fill(0,worksAt,minesAt+24*4);
+  let cover=worksAt, mine=minesAt;
+  for(const {type,x,y} of works) {
+    if(type===3) {
+      state.set([x,y,x<0?1:2,0],mine);
+      mine+=4;
+    } else {
+      state.set([type,x,y],cover);
+      cover+=3;
+    }
+  }
+  const count=works.filter(w=>w.type===3).length;
+  $('#mine-count').textContent=count+' / 24';
   $('#undo').disabled=$('#clear-works').disabled=!works.length;
 }
 
@@ -77,7 +89,7 @@ function prepareWorks() {
     building=+option.dataset.work;
     button.classList.add('active');
     canvas.style.cursor='crosshair';
-    $('#hint span').textContent=building===1?'Tap to dig a trench':'Tap to place sandbags';
+    $('#hint span').textContent=building===3?'Tap to lay mines':building===1?'Tap to dig a trench':'Tap to place sandbags';
   });
   document.addEventListener('pointerdown',e=>{
     if(menu.contains(e.target) || button.contains(e.target)) return;
@@ -88,13 +100,42 @@ function prepareWorks() {
 
 function previewWork(p) {
   const side=Math.sign(p.x);
+  const mine=building===3;
+  const count=works.filter(w=>Math.sign(w.x)===side && (w.type===3)===mine).length;
+  if(mine) {
+    const {x,y}=p;
+    const clear=works.every(w=>w.type===3?Math.hypot(w.x-x,w.y-y)>=24:
+      Math.abs(w.y-y)>40 || Math.abs(w.x-x-.36*(w.y-y))>23);
+    const valid=count<12 && clear && Math.abs(x)>=6 && Math.abs(x)<=fieldX && Math.abs(y)<=fieldY;
+    ghost={type:3,x,y,valid};
+    $('#hint span').textContent=count>=12?'Side limit reached':!valid?'Choose open ground':
+      (side<0?'Blue':'Red')+' mines · '+count+'/12';
+    return;
+  }
   const x=side*clamp(Math.abs(p.x),44,fieldX-27), y=clamp(p.y,-fieldY+34,fieldY-34);
-  const count=works.filter(w=>Math.sign(w.x)===side).length;
-  const clear=works.every(w=>Math.abs(w.y-y)>64 || Math.abs(w.x-x-.36*(w.y-y))>30);
+  const clear=works.every(w=>Math.abs(w.y-y)>(w.type===3?40:64) ||
+    Math.abs(w.x-x-.36*(w.y-y))>(w.type===3?23:30));
   const valid=count<6 && clear && Math.abs(p.x)>18 && Math.abs(p.x)<=fieldX && Math.abs(p.y)<=fieldY;
   ghost={type:building,x,y,valid};
   $('#hint span').textContent=count>=6?'Side limit reached':!valid?'Choose open ground':
     building===1?'Tap to dig a trench':'Tap to place sandbags';
+}
+
+function drawMinePreview({x,y,valid}) {
+  ctx.save();
+  ctx.strokeStyle=valid?'#ffe8a1':'#ff675a';
+  ctx.setLineDash([4,3]);
+  ctx.beginPath();
+  for(let i=0;i<=32;i++) {
+    const theta=i*Math.PI/16;
+    ctx.lineTo(...screenAt(x+18*Math.cos(theta),y+18*Math.sin(theta)));
+  }
+  ctx.stroke();
+  const [sx,sy]=screenAt(x,y);
+  ctx.fillStyle=valid?(x<0?'#84caff':'#ff866b'):'#ff675a';
+  ctx.fillRect(sx-5,sy-1,11,3);
+  ctx.fillRect(sx-1,sy-5,3,11);
+  ctx.restore();
 }
 
 function placeWork(p) {
@@ -103,78 +144,18 @@ function placeWork(p) {
   works.push(ghost);
   syncWorks();
   tone(134,.16);
+  if(building===3 && works.filter(w=>w.type===3).length<24) {
+    ghost=null;
+    $('#hint span').textContent='Lay more · Esc to finish';
+    return;
+  }
   stopBuilding();
 }
 
 function protectedAt(a) {
-  return works.some(w=>Math.abs(a.y-w.y)<=34 && Math.abs(a.x-w.x-.36*(a.y-w.y))<=16);
+  return works.some(w=>w.type!==3 && Math.abs(a.y-w.y)<=34 && Math.abs(a.x-w.x-.36*(a.y-w.y))<=16);
 }
 
-// Short-lived fragments, blood and tracks use the same simulation ticks as
-// shots. They settle on the moving surface and disappear as the wind erases them.
-const traces=[], fragments=[];
-function rememberInjury(a,tick) {
-  const {i,x,y,kind}=a;
-  const wound=state[i+13], mode=state[i+16];
-  const fresh=wound & ~a.wound;
-  const organic=!mechanical(kind);
-  if(fresh) for(const part of [1,2,4]) {
-    if(fresh & part) fragments.push({sprite:Troops.part(a.side,kind,part),x,y,tick,
-      dx:(Math.random()-.5)*42,dy:(Math.random()-.5)*33,part});
-  }
-  if(organic && (state[i+9]===tick || (mode===2 && tick%7===0))) {
-    const dying=mode===4, count=dying?11:fresh?6:mode===2?2:3;
-    const width=dying?26:11;
-    for(let n=0;n<count;n++) traces.push({tick,x:x+(Math.random()-.5)*width,y:y+(Math.random()-.5)*width,
-      size:n===0 && dying?9:1+Math.floor(Math.random()*3),color:n%2?'#681419':'#410e19'});
-  }
-  if(mode===5 && state[i+20]===tick) {
-    for(let n=0;n<16;n++) dust.push({x,y,dx:Math.random()*6-3,dy:-Math.random()*2,t:tick,color:'#df9654'});
-  }
-  a.wound=wound;
-  a.status=mode;
-}
-
-function drawAftermath(tick) {
-  const life=state[35]?105:360;
-  while(traces.length && tick-traces[0].tick>life) traces.shift();
-  while(fragments.length && tick-fragments[0].tick>life) fragments.shift();
-  for(const mark of traces) {
-    const [x,y]=screenAt(mark.x,mark.y);
-    ctx.globalAlpha=Math.min(1,(life-(tick-mark.tick))/35);
-    ctx.fillStyle=mark.color;
-    ctx.fillRect(Math.round(x-mark.size/2),Math.round(y),mark.size,Math.ceil(mark.size*.52));
-  }
-  ctx.globalAlpha=1;
-  for(const a of actors) {
-    const age=tick-state[a.i+20];
-    if((a.status!==4 && a.status!==5) || age>52) continue;
-    const buried=a.status===5;
-    const falling=Math.min(1,age/10);
-    ctx.save();
-    ctx.translate(a.sx,a.sy+Math.round(buried?falling*6:0));
-    ctx.globalAlpha=Math.min(1,(52-age)/30);
-    ctx.scale(a.dir,1);
-    if(buried) {
-      ctx.beginPath();
-      ctx.rect(-32,-49,64,49-falling*23);
-      ctx.clip();
-    } else if(mechanical(a.kind) || [7,13,15].includes(a.kind)) {
-      ctx.globalAlpha*=.55;
-    }
-    const body=Troops.pose(a.side,a.kind,0,false,a.view,a.wound,!buried && falling>.35);
-    ctx.drawImage(body,-Troops.origin,-Troops.ground);
-    ctx.restore();
-  }
-  for(const f of fragments) {
-    const age=tick-f.tick,p=Math.min(1,age/14);
-    const [x,y]=screenAt(f.x+f.dx*p,f.y+f.dy*p);
-    const h=(f.part===4?19:10)*(1-p)+44*p*(1-p);
-    ctx.globalAlpha=Math.min(1,(life-age)/40);
-    ctx.drawImage(f.sprite,Math.round(x)-8,Math.round(y-h)-8);
-  }
-  ctx.globalAlpha=1;
-}
 
 function drawCondition(a,y) {
   const sheltered=phase==='setup'?protectedAt(a):state[a.i+14]>0;
