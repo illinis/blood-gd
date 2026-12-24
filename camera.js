@@ -178,9 +178,10 @@ const Camera=(()=>{
     }
     if(!target) return;
     if(state[target.i+2]<=0) { target=null; return; }
-    const [sx,sy]=screenAt(target.x,target.y);
-    x=sx-cx;
-    y=sy-cy-10;
+    const muzzle=Scenery.windowAt(target);
+    const [sx,sy]=muzzle || screenAt(target.x,target.y);
+    x=sx-cx-(muzzle?target.dir*8:0);
+    y=sy-cy-(muzzle?2:10);
     center();
   }
 

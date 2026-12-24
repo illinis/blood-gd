@@ -2,8 +2,9 @@
 
 // Keep every casualty in ground coordinates. The same projection that places
 // living troops lifts the fallen, debris and stains as a new dune passes.
-const {rememberInjury,drawAftermath,resetAftermath}=(()=>{
+const {rememberInjury,drawAftermath,resetAftermath,airborne,blastPosition,drawAirborne}=(()=>{
   const traces=[], fragments=[], bodies=[];
+  const flights=new Set();
   const splashes=new Map();
   const paints=[
     ['#450e19','#731021','#a81820','#c63d29'],
@@ -51,14 +52,44 @@ const {rememberInjury,drawAftermath,resetAftermath}=(()=>{
     return image;
   }
 
+  const airborne=(a,tick)=>!reduceMotion && !!a.flight && tick<a.flight.end;
+  // Blood integrates horizontal travel. If the last shell decides the
+  // battle, finish the remaining arc using the same ground deceleration.
+  function blastPosition(a,tick) {
+    const f=a.flight;
+    if(phase!=='finished' || !f || state[26]>=f.end) return screenAt(a.x,a.y);
+    const remaining=t=>Math.max(0,(f.end-t)/f.duration)**2;
+    const delta=remaining(state[26])-remaining(tick);
+    return screenAt(clamp(a.x+f.dx*delta,-fieldX,fieldX),clamp(a.y+f.dy*delta,-fieldY,fieldY));
+  }
+
   function rememberInjury(a,tick) {
     const {i,x,y,kind}=a;
+    const p=a.impulse;
+    if(state[p]===tick) {
+      const duration=state[p+3];
+      a.flight={start:tick,end:tick+duration,duration,x,y,dx:state[p+1],dy:state[p+2],
+        prone:a.status===2 || a.status>=4};
+      flights.add(a);
+    }
     const wound=state[i+13], mode=state[i+16];
     const fresh=wound & ~a.wound;
     const killed=state[i+20]===tick;
+    // Schedule the splash on the simulation clock so a second shell
+    // between rendered frames cannot erase the previous landing mark.
+    const f=a.flight;
+    if(f && ((a.status>=4 && f.start===tick) || (killed && tick<=f.end))) {
+      const x=f.x+f.dx,y=f.y+f.dy;
+      traces.push({x,y,tick:f.end,type:2,variant:(f.end+i)%7});
+      traces.push({x:x-f.dx*.26,y:y-f.dy*.26,tick:f.end,type:1,variant:i%7});
+    }
+    if(a.status>=4) return;
     if(fresh) for(const part of [1,2,4]) {
-      if(fresh & part) fragments.push({sprite:Troops.part(a.side,kind,part),x,y,tick,
-        dx:(Math.random()-.5)*42,dy:(Math.random()-.5)*33,part});
+      if(!(fresh & part)) continue;
+      const thrown=f?.start===tick;
+      fragments.push({sprite:Troops.part(a.side,kind,part),x,y,tick,part,
+        dx:(Math.random()-.5)*42+(thrown?f.dx*1.3:0),dy:(Math.random()-.5)*33+(thrown?f.dy*1.3:0),
+        duration:thrown?f.duration+3:14});
     }
     if(killed) {
       bodies.push({a,tick,dir:a.dir,sprite:Troops.fallen(a.side,kind,(i/24+tick|0)%3-1,wound)});
@@ -83,8 +114,10 @@ const {rememberInjury,drawAftermath,resetAftermath}=(()=>{
 
   function drawAftermath(tick) {
     const {width,height}=ctx.canvas;
-    const settled=reduceMotion || phase==='finished';
+    const settled=reduceMotion;
+    for(const a of flights) if(tick>=a.flight.end+9) flights.delete(a);
     for(const mark of traces) {
+      if(tick<mark.tick) continue;
       const [x,y]=screenAt(mark.x,mark.y);
       if(x< -36 || y< -22 || x>width+36 || y>height+22) continue;
       const age=tick-mark.tick;
@@ -94,21 +127,76 @@ const {rememberInjury,drawAftermath,resetAftermath}=(()=>{
       ctx.drawImage(image,Math.round(x-w/2),Math.round(y-h/2),w,h);
     }
     for(const {a,dir,sprite} of bodies) {
+      if(airborne(a,tick)) continue;
       if(a.sx< -36 || a.sy< -22 || a.sx>width+36 || a.sy>height+22) continue;
       ctx.setTransform(dir,0,0,1,a.sx,a.sy);
       ctx.drawImage(sprite,-Troops.origin,-Troops.ground);
     }
     ctx.resetTransform();
     for(const f of fragments) {
-      const p=settled?1:Math.min(1,(tick-f.tick)/14);
+      const p=settled?1:Math.min(1,(tick-f.tick)/f.duration);
       const [x,y]=screenAt(f.x+f.dx*p,f.y+f.dy*p);
-      const h=(f.part===4?19:10)*(1-p)+44*p*(1-p);
-      ctx.drawImage(f.sprite,Math.round(x)-8,Math.round(y-h)-8);
+      const h=(f.part===4?19:10)*(1-p)+.42*f.duration*f.duration*p*(1-p);
+      if(p===1) ctx.drawImage(f.sprite,Math.round(x)-8,Math.round(y)-8);
+      else {
+        const angle=p*Math.PI*2*Math.sign(f.dx), c=Math.cos(angle),s=Math.sin(angle);
+        ctx.setTransform(c,s,-s,c,Math.round(x),Math.round(y-h));
+        ctx.drawImage(f.sprite,-8,-8);
+        ctx.resetTransform();
+      }
     }
   }
 
+  function drawAirborne(tick) {
+    if(reduceMotion || !flights.size) return;
+    const {width,height}=ctx.canvas;
+    ctx.save();
+    for(const a of flights) {
+      const f=a.flight,x=a.sx,y=a.sy;
+      if(x< -40 || y< -40 || x>width+40 || y>height+150) continue;
+      const age=tick-f.start, t=age/f.duration;
+      if(t>=1) {
+        // The first ground contact kicks loose snow, soil or sand outwards.
+        const d=tick-f.end;
+        ctx.fillStyle=isWinter()?'#eff5ffb8':state[33]?'#f2cd9199':'#8c775a99';
+        for(let n=0;n<7;n++) {
+          const angle=n*2.4+a.i;
+          const size=1+Math.floor((9-d)/3);
+          ctx.fillRect(Math.round(x+Math.sin(angle)*(3+d*1.7)),Math.round(y+Math.cos(angle)*d*.6-.26*d*(9-d)),size,size);
+        }
+        continue;
+      }
+      const z=.61*age*(f.end-tick);
+      const [dx,dy]=project(f.dx,f.dy);
+      const facing=Math.sign(dx)||a.dir;
+      // Offset angular momentum within a volley, keeping both ground
+      // contacts at the same instants as the simulation.
+      const spin=t+.15*Math.sin(a.i*1.42+f.start)*Math.sin(Math.PI*t);
+      const sprite=Troops.thrown(a.side,a.kind,a.wound,spin,f.prone);
+      ctx.globalAlpha=.38/(1+z*.022);
+      ctx.fillStyle='#201820';
+      ctx.beginPath();
+      ctx.ellipse(x+z*.45,y+z*.24,9+z*.09,3+z*.04,0,0,Math.PI*2);
+      ctx.fill();
+      ctx.globalAlpha=1;
+      // Loose soil and drops of blood separate from the faster silhouette.
+      for(let n=0;n<6;n++) {
+        const lag=t*(n+1)*.05;
+        const u=x-dx*lag+Math.sin(a.i+n*2.3)*t*17;
+        const v=y-dy*lag-z*(1-lag)-7+Math.cos(a.i+n*3.4)*t*18;
+        ctx.fillStyle=n%2===0 && a.status>=4?'#751221':'#493834';
+        ctx.fillRect(Math.round(u),Math.round(v),n%3===1?2:1,2);
+      }
+      ctx.setTransform(facing,0,0,1,x,Math.round(y-z));
+      ctx.drawImage(sprite,-Troops.origin,-Troops.ground);
+      ctx.resetTransform();
+    }
+    ctx.restore();
+  }
+
   function resetAftermath() {
+    flights.clear();
     traces.length=fragments.length=bodies.length=0;
   }
-  return {rememberInjury,drawAftermath,resetAftermath};
+  return {rememberInjury,drawAftermath,resetAftermath,airborne,blastPosition,drawAirborne};
 })();

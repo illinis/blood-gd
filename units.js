@@ -32,7 +32,7 @@ const Troops = (() => {
 
   // A wounded rider retains the uniform but leaves the horse to crawl.
   const ARM=1, LEG=2, HEAD=4;
-  function render(team, kind, gait, attack, view, wound, crawling, detached=0, cowering=false, dead=false) {
+  function render(team, kind, gait, attack, view, wound, crawling, detached=0, cowering=false, dead=false, flight=-1) {
     const image = document.createElement('canvas');
     image.width = image.height = size;
     const ctx = image.getContext('2d',{willReadFrequently:true});
@@ -79,12 +79,13 @@ const Troops = (() => {
     const pants=mounted?'leather':mage?trim:'olive';
     const bob = gait === 2 || gait === 4 ? 1 : 0;
     const stride = gait === 1 ? 1.5 : gait === 3 ? -1.5 : 0;
-    let ox = 0, oy = 0, oz = 0, scale = 1;
+    let ox = 0, oy = 0, oz = 0, scale = 1, rotatedBox;
 
     // Width, breadth and height are measured from the lower corner.
     function box(x, y, z, w, b, h, paint) {
       const x0=ox+x*scale, x1=x0+w*scale, near=oy+y*scale, far=near+b*scale;
       const floor=oz+z*scale, top=floor+h*scale;
+      if (rotatedBox) return rotatedBox(x0,near,floor,x1,far,top,palette[paint]);
       const front=s>0?x1:x0;
       const [light,mid,shade] = palette[paint];
       const a=project(x0,near,top), u=project(x1,near,top), v=project(x0,far,top);
@@ -577,6 +578,64 @@ const Troops = (() => {
       }
     }
 
+    // Rotate the model about its centre of mass. The visible faces and
+    // lighting change as the helmet, torso and loose limbs turn in flight.
+    function tumble() {
+      const prone=flight>=16, t=(flight%16)/15;
+      const pitch=Math.PI*(prone?2*t-.5:1.5*t);
+      const roll=1.35*Math.sin(Math.PI*t);
+      const sp=Math.sin(pitch),cp=Math.cos(pitch),sr=Math.sin(roll),cr=Math.cos(roll);
+      const point=(x,y,z)=>{
+        const u=x*cr-y*sr, v=x*sr+y*cr;
+        return project(cp*u+sp*(z-9),v,9-sp*u+cp*(z-9));
+      };
+      const centre=point(0,0,9);
+      const axes=[point(1,0,9),point(0,1,9),point(0,0,10)];
+      const near=axes.map(p=>p[2]>=centre[2]);
+      const tones=axes.map((p,i)=>{
+        const sign=near[i]?1:-1;
+        const z=tilt*(p[2]-centre[2])-up*(p[1]-centre[1]);
+        return z*sign>.52 ? 0 : (p[0]-centre[0])*sign>0 && z*sign>-.4 ? 1 : 2;
+      });
+      rotatedBox=(x,y,z,X,Y,Z,colours)=>{
+        if(!near[0]) [x,X]=[X,x];
+        if(!near[1]) [y,Y]=[Y,y];
+        if(!near[2]) [z,Z]=[Z,z];
+        const a=point(x,y,z),b=point(X,y,z),d=point(x,Y,z),e=point(x,y,Z);
+        face(a,d,e,colours[tones[0]],1);
+        face(a,b,e,colours[tones[1]],-1);
+        face(a,b,d,colours[tones[2]],2);
+      };
+      box(-3,-4,4,6,8,7,cloth);
+      box(-3.1,-4.2,5,6.2,8.4,1.5,'leather');
+      if(gunner) box(-5,-3,6,3,6,6,'olive');
+      if(lostHead) box(-1.5,-1.5,10,3,3,2,'wound');
+      else head();
+
+      // The elbows and knees trail the trunk and fold back on descent.
+      function segment(x,y,z,angle,length,colour,spread=0) {
+        const dx=Math.cos(angle)*length, dz=Math.sin(angle)*length;
+        for(let n=0;n<=3;n++) box(x+dx*n/3-1.5,y+spread*n/3-1.5,z+dz*n/3-1.5,3,3,3,colour);
+        return [x+dx,z+dz];
+      }
+      for(const side of [-1,1]) {
+        const lag=Math.sin(t*6+side*1.2);
+        if(side<0 && lostArm) box(-1,-5,8,3,2,2,'wound');
+        else {
+          const arm=lag*.98+.58*roll-.55,spread=side*(.85+roll*1.8);
+          const [x,z]=segment(0,side*5,9,arm,4,trim,spread);
+          segment(x,side*5+spread,z,arm+.82,4,'leather',spread*.66);
+        }
+        if(side<0 && lostLeg) box(-1,-3,3,3,3,2,'wound');
+        else {
+          const hip=-1.35-lag*.81+.35*roll;
+          const [x,z]=segment(0,side*2,4,hip,4,pants,side*roll);
+          const [u,v]=segment(x,side*(2+roll),z,hip-.45-roll*.5,4,pants,side);
+          box(u-1.5,side*(3+roll)-1.5,v-1.5,4,3,3,'black');
+        }
+      }
+    }
+
     function detachedPart() {
       if (detached===HEAD) head();
       else if (detached===LEG) {
@@ -591,7 +650,8 @@ const Troops = (() => {
       }
     }
 
-    if (dead) remains();
+    if (flight>=0) tumble();
+    else if (dead) remains();
     else if (detached) detachedPart();
     else if (crawling) prone();
     else if (cowering) duck();
@@ -657,6 +717,18 @@ const Troops = (() => {
     return poses.get(key);
   }
 
+  // A short strip of voxel poses is shared by simultaneous blasts.
+  const tumbles=new Map();
+  function thrown(team,kind,wound,progress,prone) {
+    const frame=Math.round(progress*15)+(prone?16:0);
+    const key=team | (kind<<1) | (wound<<6) | (frame<<9);
+    if (!tumbles.has(key)) {
+      if (tumbles.size>=512) tumbles.delete(tumbles.keys().next().value);
+      tumbles.set(key,render(team,kind,0,false,0,wound,false,0,false,false,frame));
+    }
+    return tumbles.get(key);
+  }
+
   const parts = new Map();
   function part(team, kind, bit) {
     const key=[team,kind,bit].join();
@@ -706,5 +778,5 @@ const Troops = (() => {
       Math.round((canvas.height-h*zoom)/2),Math.round(w*zoom),Math.round(h*zoom));
     ctx.restore();
   }
-  return {pose, fallen, part, portrait, torchOffset, origin, ground};
+  return {pose, fallen, thrown, part, portrait, torchOffset, origin, ground};
 })();

@@ -1,23 +1,27 @@
 'use strict';
 
-// The outposts sit on fixed ground around the playable strip. Their shadows
-// and foundations stay together when the loose sand around them moves.
+// A structure's index is its order in the world, independent of the camera.
+// Only the draw list is sorted by depth. Blood owns hit points and occupants.
 const Scenery = (() => {
   const images = new Map();
-  const layouts = new Map();
   const anchor = 112;
+  const active=[];
+  let items=[];
 
-  function layout(winter, portrait) {
-    const key = winter * 2 + Number(portrait);
-    if (layouts.has(key)) return layouts.get(key);
+  function layout(winter) {
     const items = [];
     const add = (kind,x,y,variant=0,smoke=0) => {
-      const [u,v] = project(x,y);
-      items.push({kind,u,v,variant,smoke,id:[key,kind,variant].join('/')});
+      items.push({kind,x,y,variant,smoke,id:[winter,kind,variant].join('/'),p:0});
     };
     const grove = (x,y,trees) => trees.forEach(([dx,dy],i) => {
       add(winter ? i%3===1?'bare':'fir' : 'date',x+dx,y+dy,i%4);
     });
+    // A matched pair of forward positions just beyond the two trench lines.
+    for(const side of [-1,1]) {
+      add(winter?'shed':'house',side*56,-side*110,1);
+      add(winter?'fir':'date',side*108,side*45);
+      add(winter?'bare':'date',side*78,side*190,1);
+    }
     if (winter) {
       // The feeder line follows the bend of the eastern road, interrupted
       // at the front. Only the low snapped stumps remain near the crossing.
@@ -81,14 +85,76 @@ const Scenery = (() => {
       grove(s*975,-s*80,[[0,0],[45,25],[52,-31]]);
       grove(s*716,s*414,[[0,0],[56,56],[77,-36]]);
     }
-    items.sort((a,b)=>a.v-b.v);
-    layouts.set(key,items);
     return items;
+  }
+
+  function dimensions(kind,variant) {
+    if(kind==='house') return variant?[64,51,38]:[82,60,29];
+    if(kind==='hall') return [111,55,34];
+    if(kind==='shed') return [69,41,24];
+    return null;
+  }
+
+  function prepare(state,winter) {
+    active.length=0;
+    items=winter || state[33]?layout(winter):[];
+    state.fill(0,structuresAt,structuresAt+100*structureStride);
+    for(const obj of items) {
+      const {kind,variant,x,y}=obj;
+      if(Math.abs(x)>fieldX || Math.abs(y)>fieldY) continue;
+      const size=dimensions(kind,variant);
+      if(!size && !['fir','bare','date'].includes(kind)) continue;
+      obj.p=structuresAt+active.length*structureStride;
+      obj.occupants=[];
+      const radius=size ? (kind==='hall'?42:34) : 19;
+      const capacity=size ? Math.min(4,Math.floor(size[0]/18)) : 2;
+      state.set([size?3:4,x,y,radius,capacity],obj.p);
+      active.push(obj);
+    }
+    state[54]=active.length;
+  }
+
+  function eligible(kind,type) {
+    return [1,3,4,6,9,17,19].includes(kind) || (type===4 && [0,12,18].includes(kind));
+  }
+
+  // Match the same front plane used in facade(). A hall leaves its two
+  // outermost windows empty. Portrait mode changes the wall's projection.
+  function windowCenter(obj,n,portrait) {
+    const [w,d]=dimensions(obj.kind,obj.variant);
+    const count=Math.floor(w/18);
+    const u=w*((n+(count>4?1:0)+.5)/count-.5),v=d/2;
+    const c=portrait ? .73 : .86, s=Math.sqrt(1-c*c);
+    return [Math.round(c*u-s*v),Math.round((portrait ? .66 : .5)*(s*u+c*v)-14)];
+  }
+
+  function windowAt(a) {
+    if(!a.shelter || state[a.shelter]!==3 || state[a.shelter+5]<=0) return null;
+    const obj=active[(a.shelter-structuresAt)/structureStride];
+    if(!obj) return null;
+    const [x,y]=screenAt(obj.x,obj.y);
+    const [u,v]=windowCenter(obj,a.window,portrait);
+    return [Math.round(x)+u+8*a.dir,Math.round(y)+v+2];
+  }
+
+  function pick(point,side) {
+    let best=Infinity, chosen=0;
+    for(const obj of active) {
+      const p=obj.p;
+      if((obj.x>0)!==!!side || state[p+5]<=0) continue;
+      const [x,y]=screenAt(obj.x,obj.y);
+      const [width,above,below]=bounds[obj.kind];
+      const u=point.sx-x, v=point.sy-y;
+      if(Math.abs(u)>width+4 || v< -above-4 || v>below+7) continue;
+      const d2=u*u+(v+above*.4)**2;
+      if(d2<best) { best=d2; chosen=p; }
+    }
+    return chosen;
   }
 
   // Build each sprite only once. Map the two street axes into screen
   // coordinates, and texture each visible wall or roof in its own plane.
-  function render(kind,variant,winter,portrait) {
+  function render(kind,variant,winter,portrait,stage) {
     const canvas = document.createElement('canvas');
     canvas.width=canvas.height=224;
     const g = canvas.getContext('2d');
@@ -184,19 +250,19 @@ const Scenery = (() => {
         }
         const count=Math.floor(w/18);
         for(let n=0;n<count;n++) {
-          const x=w/count*(n+.5)-5, y=h-19;
-          rect('#272323',x,y,10,10);
-          rect(winter?'#90a0b1':'#665448',x+1,y+2,8,4);
-          rect(dark,x+4,y,1,10);
-          rect(dark,x,y+4,10,1);
-          rect('#dac295',x-1,y+10,12,1);
-          if(!n && variant) stroke('#956845',2,[x-1,y],[x+10,y+8]);
+          const x=w/count*(n+.5)-7, y=h-20;
+          rect('#272323',x,y,14,12);
+          rect(winter?'#90a0b1':'#665448',x+1,y+2,12,5);
+          rect(dark,x+6,y,1,12);
+          rect(dark,x,y+5,14,1);
+          rect('#dac295',x-1,y+12,16,1);
+          if(!n && variant) stroke('#956845',2,[x-1,y],[x+14,y+10]);
         }
       }
       base();
     }
     function adobe() {
-      const w=variant?64:82,d=variant?51:60,h=variant?38:29;
+      const [w,d,h]=dimensions(kind,variant);
       const x=-w/2,y=-d/2;
       footing(w,d,h);
       facade(w,d,h);
@@ -238,7 +304,7 @@ const Scenery = (() => {
       }
     }
     function depot() {
-      const hall=kind==='hall',w=hall?111:69,d=hall?55:41,h=hall?34:24;
+      const hall=kind==='hall',[w,d,h]=dimensions(kind,variant);
       const x=-w/2,y=-d/2,peak=hall?12:7;
       footing(w,d,h);
       facade(w,d,h);
@@ -288,6 +354,75 @@ const Scenery = (() => {
         }
       }
     }
+    function fractures() {
+      const [w,d,h]=dimensions(kind,variant);
+      // Fractures start on the gable and spread onto the facade under fire.
+      for(let n=0;n<stage;n++) {
+        const side=n?1:2;
+        plane(n?-w/2:w/2,n?d/2:-d/2,h,side);
+        const x=n?w*.34:d*.24,y=h*.4;
+        for(let i=0;i<6;i++) {
+          const a=i*Math.PI/3;
+          stroke('#231f1dbd',1,[x,y],[x+rand()*5-2,y+rand()*6-3],
+            [x+Math.cos(a)*9,y+Math.sin(a)*11]);
+        }
+        for(let i=0;i<28;i++) {
+          const u=rand()*14-7,v=rand()*16-8;
+          rect(i%4?'#221d1ce0':'#463734a0',x+u,y+v,2+rand()*2,2);
+        }
+      }
+      base();
+      if(stage===2) {
+        plane(-w*.28,-d*.25,h+(winter?5:0),0);
+        for(let i=0;i<45;i++) {
+          const u=rand()*27,v=rand()*18;
+          rect(i%3?'#241d1bf2':'#634e43',u,v,6,6);
+        }
+        for(let i=0;i<5;i++) rect('#161416',i*6,2+rand()*8,2,14);
+        base();
+      }
+    }
+    // Keep a recognizable foundation, rough broken wall ends and exposed
+    // beams. The same cached debris remains when the final dust settles.
+    function ruins() {
+      const size=dimensions(kind,variant);
+      if(!size) {
+        footing(15,12,0);
+        box(-3,-3,0,6,6,6,wood);
+        stroke('#dbc58b',2,[-2,-5],[-3,-9]);
+        stroke('#573824',2,[1,-5],[3,-8]);
+        return;
+      }
+      const [w,d]=size;
+      const wall=winter?wood:stucco;
+      const burnt=['#745f52','#43342e','#252023'];
+      footing(w,d,7);
+      plane(-w*.5,-d*.5,0,0);
+      rect('#302623ae',0,0,w,d);
+      for(let i=0;i<90;i++) {
+        rect(i%4?'#3a3029ab':'#181921ba',rand()*(w+24)-12,rand()*(d+20)-10,rand()*9+1,3);
+      }
+      for(let i=0;i<w-6;i+=6) {
+        box(i-w/2,-d/2,0,6,6,i<12?15:4+rand()*8,wall);
+      }
+      for(let i=6;i<d-6;i+=6) {
+        box(-w/2,i-d/2,0,6,6,i<d*.55?6+rand()*9:3+rand()*3,wall);
+      }
+      for(let k=0;k<70;k++) {
+        const x=(rand()-.5)*w,y=(rand()-.5)*d;
+        box(x,y,0,3+rand()*6,2+rand()*4,2+rand()*5,k%3?burnt:wall);
+      }
+      for(let i=0;i<6;i++) {
+        const x=(rand()-.5)*w*.7,y=(rand()-.5)*d*.6;
+        const a=P(x,y,4),b=P(x-12+rand()*26,y+16,10+rand()*7);
+        stroke('#241b19',4,a,b);
+        stroke('#ae8862',1,[a[0],a[1]-1],[b[0],b[1]-1]);
+      }
+      for(let i=0;i<w-6;i+=6) {
+        if(i>12 && i<w*.7) continue;
+        box(i-w/2,d/2-6,0,6,6,4+rand()*6,wall);
+      }
+    }
     // Project the silhouette cast by a tree or pole along the ground.
     function foliage() {
       const pole=kind==='pole', date=kind==='date';
@@ -330,6 +465,11 @@ const Scenery = (() => {
         };
         for(let i=0;i<8;i++) twig(0,-15-i*4,(i%2?1:-1)*(.44+rand()*.72),11+rand()*8,3);
       }
+      if(stage===4) return; // Upright silhouette, ready to tip around the stump.
+      if(stage && !pole) {
+        stroke('#1b1614',5,[0,-6],[lean*.28,-16]);
+        stroke('#d7ae73',2,[-1,-9],[lean*.25,-14]);
+      }
       const shadow=document.createElement('canvas');
       shadow.width=shadow.height=224;
       const cast=shadow.getContext('2d');
@@ -344,45 +484,232 @@ const Scenery = (() => {
       footing(10,8,0);
     }
     base();
-    if(kind==='house') adobe();
+    if(stage===3) ruins();
+    else if(kind==='house') adobe();
     else if(kind==='hall'||kind==='shed') depot();
     else if(kind==='rubble'||kind==='stores') debris();
     else foliage();
+    if((stage===1 || stage===2) && dimensions(kind,variant)) fractures();
     return canvas;
   }
 
-  // Pull scenery back when soldiers cross its silhouette. These structures
-  // are set dressing, so the ground around them remains fully traversable.
   // Extents are half width, height above origin and depth below origin.
   const bounds={
     house:[47,53,14], hall:[60,58,18], shed:[39,52,14], rubble:[32,21,8],
     stores:[16,14,6], date:[21,69,1], fir:[15,55,2], bare:[20,50,1], pole:[6,50,1]
   };
-  function opacity(obj,x,y,state) {
+  function opacity(obj,x,y,live) {
     const [width,above,below]=bounds[obj.kind];
-    let gap=18;
-    for(const a of actors) {
-      const dx=Math.abs(a.sx-x)-width;
-      if(dx>=gap || state[a.i+2]<=0) continue;
-      const dy=a.sy-9-y;
-      gap=Math.min(gap,Math.max(dx,dy-below,-dy-above));
-      if(gap<=0) return .26;
+    // Find the vertical fade band in the pre-sorted list of visible troops.
+    let lo=0, hi=live.length;
+    while(lo<hi) {
+      const mid=(lo+hi)>>>1;
+      if(live[mid].sy<=y+9-above-18) lo=mid+1;
+      else hi=mid;
     }
-    return .26+.74*gap/18;
+    let gap=18;
+    for(let i=lo;i<live.length;i++) {
+      const a=live[i];
+      const dy=a.sy-9-y;
+      if(dy>=below+gap) break;
+      const dx=Math.abs(a.sx-x)-width;
+      if(dx>=gap) continue;
+      gap=Math.min(gap,Math.max(dx,dy-below,-dy-above));
+      if(gap<=0) break;
+    }
+    const min=obj.p ? (obj.occupants.length ? .83 : .48) : .26;
+    return min+(1-min)*Math.max(0,gap)/18;
   }
-  function draw(ctx,state,winter,portrait) {
+
+  const insignia=[['#294363','#689fcb','#b1dcff'],['#752d23','#d75b3c','#ffb188']];
+  function garrison(g,obj,portrait,tick) {
+    const {sx,sy,occupants}=obj;
+    const flag=insignia[occupants[0].side];
+    const roof=sy-dimensions(obj.kind,obj.variant)[2]-(obj.kind==='hall'?12:obj.kind==='shed'?7:0);
+    g.save();
+    g.globalAlpha=1;
+    // This pennant follows the last occupant out of the building.
+    g.fillStyle='#211b17';
+    g.fillRect(sx-1,roof-20,2,21);
+    g.fillRect(sx,roof-20,14,10);
+    g.fillStyle=flag[1];
+    g.fillRect(sx+1,roof-19,12,8);
+    g.fillStyle=flag[2];
+    g.fillRect(sx+1,roof-19,12,1);
+    g.fillRect(sx+4,roof-16,5,2);
+    for(const a of occupants) {
+      const [u,v]=windowCenter(obj,a.window,portrait);
+      const age=tick-state[a.i+8];
+      const recoil=!reduceMotion && age>=0 && age<3 ? 1 : 0;
+      const duck=a.cowering || tick-state[a.i+9]<5;
+      const color=insignia[a.side];
+      const block=(x,y,w,h,c)=>{ g.fillStyle=c; g.fillRect(x,y,w,h); };
+      g.save();
+      g.translate(sx+u,sy+v);
+      g.scale(a.dir,1);
+      block(-6,-6,12,12,'#161315');
+      // Peek over the sill. The end of the barrel coincides with windowAt.
+      g.translate(-recoil,duck?3:0);
+      block(-4,1,8,duck?2:5,color[0]);
+      block(-4,1,3,duck?2:4,color[1]);
+      block(-2,-3,5,4,'#b18360');
+      block(2,-2,1,2,'#f9c992');
+      block(-3,-5,6,3,color[1]);
+      block(-2,-5,4,1,color[2]);
+      block(-4,-3,8,1,'#242526');
+      if(!duck && (a.kind===6 || a.kind===9)) {
+        block(0,1,8,2,'#644739');
+        block(6,0,4,4,a.kind===6?'#84e5ff':'#ff9a42');
+        block(7,1,2,2,'#fff6c5');
+      } else if(!duck && (a.kind===1 || a.kind===4)) {
+        block(0,1,9,1,'#d7b171');
+        block(6,-1,1,6,'#b2743d');
+        block(5,-3,1,2,'#efca88');
+        block(5,5,1,2,'#efca88');
+      } else if(!duck) {
+        block(0,1,9,2,'#171818');
+        block(1,1,6,1,'#a19d88');
+        block(2,2,2,2,'#ba8862');
+        if(recoil) {
+          block(8,1,4,2,'#ffbc50');
+          block(9,0,2,4,'#ffffbb');
+        }
+      }
+      g.restore();
+    }
+    g.restore();
+  }
+
+  function markers(g,obj,soldier,hp,tick) {
+    const {p,sx:x,sy:y}=obj;
+    const [w,h,foot]=bounds[obj.kind];
+    const team=state[p+9], vacancies=state[p+4]-state[p+8];
+    g.globalAlpha=1;
+    if(soldier && (obj.x>0)===!!soldier.side && eligible(soldier.kind,state[p]) &&
+        vacancies>0 && (!team || team===soldier.side+1)) {
+      for(const sign of [-1,1]) {
+        const left=x+sign*w;
+        for(const edge of [-1,1]) {
+          const top=edge<0?y-h:y+foot;
+          g.fillStyle='#271d12d9';
+          g.fillRect(left-(sign>0?9:1),top-1,10,4);
+          g.fillRect(left-1,top-(edge>0?9:1),4,10);
+          g.fillStyle='#ffda75';
+          g.fillRect(left,top,-sign*8,2);
+          g.fillRect(left,top,2,-edge*8);
+        }
+      }
+    }
+    if(hp<1 && (phase==='paused' || tick-state[p+6]<40)) {
+      const top=y-h-(obj.occupants.length && state[p]===3 ? 19 : 6);
+      g.fillStyle='#181511';
+      g.fillRect(x-13,top,26,4);
+      g.fillStyle=hp>.42?'#ffc478':'#e05130';
+      g.fillRect(x-12,top+1,Math.ceil(hp*24),2);
+    }
+  }
+
+  function sprite(obj,winter,portrait,stage) {
+    const id=obj.id+'/'+portrait+'/'+stage;
+    if(!images.has(id)) images.set(id,render(obj.kind,obj.variant,winter,portrait,stage));
+    return images.get(id);
+  }
+
+  function collapse(g,obj,winter,portrait,age) {
+    const {sx:x,sy:y,p}=obj;
+    g.drawImage(sprite(obj,winter,portrait,3),x-anchor,y-anchor);
+    g.save();
+    if(state[p]===4) {
+      const t=reduceMotion?1:Math.min(1,age/17);
+      const angle=(obj.x>0?1:-1)*t*t*1.62;
+      g.translate(x,y-4);
+      g.scale(1,1-.37*t);
+      g.rotate(angle);
+      g.globalAlpha*=1-.36*t;
+      g.drawImage(sprite(obj,winter,portrait,4),-anchor,-anchor);
+    } else if(!reduceMotion && age<12) {
+      // Split the roof along its supports. The center drops first.
+      const building=sprite(obj,winter,portrait,2);
+      const w=bounds[obj.kind][0];
+      g.globalAlpha*=1-age/12;
+      for(let n=-w;n<=w;n+=8) {
+        const drop=Math.floor(age*age*(.42-.25*Math.abs(n)/w));
+        const h=Math.max(1,92-drop);
+        g.drawImage(building,anchor+n,anchor-86,8,h,
+          x+n+Math.round(n*age*.015),y-86+drop,8,h);
+      }
+    }
+    g.restore();
+  }
+
+  // Chunks fly on short ballistic paths around the impact. The tick and
+  // structure index determine each trajectory, so pausing freezes debris.
+  function fragments(g,obj,winter,age,ruined) {
+    if(reduceMotion || age>30 || age<0) return;
+    const wood=state[obj.p]===4 || winter;
+    const spread=ruined?1:.53;
+    const count=ruined?30:9;
+    g.save();
+    for(let n=0;n<count;n++) {
+      const a=n*2.4+obj.p;
+      const t=age+(n%3);
+      const z=(18+t*(1+n%5)-.22*t*t)*spread;
+      if(z<0) continue;
+      const d=spread*(10+t*(1+n%4));
+      const x=obj.sx+Math.cos(a)*d, y=obj.sy+Math.sin(a)*d*.5;
+      g.fillStyle='#231a1645';
+      g.fillRect(Math.round(x),Math.round(y),5,2);
+      g.save();
+      g.translate(Math.round(x),Math.round(y-z));
+      g.rotate(a+t*.37);
+      const w=n%4?3:9;
+      g.fillStyle=wood?'#402919':'#654630';
+      g.fillRect(-w/2,-1,w,3);
+      g.fillStyle=wood?'#b58758':'#ebc894';
+      g.fillRect(-w/2,-1,w,1);
+      g.restore();
+    }
+    g.restore();
+  }
+
+  function draw(ctx,state,winter,portrait,fxTick,live) {
     if(!winter && !state[33]) return;
     const {width,height}=ctx.canvas;
+    const soldier=phase==='setup' && selection.length===1?selection[0]:phase==='paused'?Camera.target:null;
+    for(const obj of active) obj.occupants.length=0;
+    for(const a of actors) {
+      if(!a.shelter || state[a.i+2]<=0) continue;
+      active[(a.shelter-structuresAt)/structureStride].occupants.push(a);
+    }
     ctx.save();
-    for(const obj of layout(winter,portrait)) {
-      const x=Math.round(cx+obj.u),y=Math.round(cy+obj.v);
+    for(const obj of items) {
+      const [u,v]=obj.p?screenAt(obj.x,obj.y):project(obj.x,obj.y);
+      obj.sx=Math.round(obj.p?u:cx+u);
+      obj.sy=Math.round(obj.p?v:cy+v);
+    }
+    items.sort((a,b)=>a.sy-b.sy);
+    for(const obj of items) {
+      const {sx:x,sy:y,p}=obj;
       if(x < -anchor || y < -anchor || x>width+anchor || y>height+anchor) continue;
-      if(!images.has(obj.id)) images.set(obj.id,render(obj.kind,obj.variant,winter,portrait));
-      ctx.globalAlpha=opacity(obj,x,y,state);
-      ctx.drawImage(images.get(obj.id),x-anchor,y-anchor);
+      const building=p && state[p]===3;
+      const hp=p ? state[p+5]/(building?90:32) : 1;
+      if(p && state[p+7]>0) {
+        const age=fxTick-state[p+7];
+        ctx.globalAlpha=1;
+        collapse(ctx,obj,winter,portrait,age);
+        fragments(ctx,obj,winter,age,true);
+        continue;
+      }
+      const stage=hp===1?0:hp>.46?1:2;
+      ctx.globalAlpha=opacity(obj,x,y,live);
+      ctx.drawImage(sprite(obj,winter,portrait,stage),x-anchor,y-anchor);
       if(obj.smoke) Ordnance.smoulder(ctx,x,y,obj.smoke);
+      if(!p) continue;
+      if(building && obj.occupants.length) garrison(ctx,obj,portrait,fxTick);
+      if(hp<1) fragments(ctx,obj,winter,fxTick-state[p+6],false);
+      if(soldier || hp<1) markers(ctx,obj,soldier,hp,fxTick);
     }
     ctx.restore();
   }
-  return {draw};
+  return {prepare,eligible,pick,windowAt,draw};
 })();

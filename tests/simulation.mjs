@@ -3,8 +3,11 @@ import test from 'node:test';
 import '../battle.js';
 
 const module = new WebAssembly.Module(Buffer.from(globalThis.battleWasm, 'base64'));
-const countsAt = 60, header = 100, stride = 24, capacity = 73538;
+const countsAt = 60, header = 100, stride = 24, capacity = 82538;
 const works = 24100, mine = 24136, sand = 24576, shell = 63538, brain = 67538;
+const structuresAt = 73538, shelterAt = 74538, impulseAt = 78538;
+const house = (x, y) => [3, x, y, 34, 3];
+const tree = (x, y) => [4, x, y, 19, 2];
 const blueSlot = header, redSlot = header + stride; // One-on-one scenarios.
 const kinds = 20, hz = 30;
 const sum = counts => counts.reduce((a, b) => a + b, 0);
@@ -17,7 +20,7 @@ const platoon = (...types) => {
   return result;
 };
 
-function deploy(blue, red, seed = 1, formations = [0, 0], {desert = false, storm = false} = {}) {
+function deploy(blue, red, seed = 1, formations = [0, 0], {desert = false, storm = false, structures = []} = {}) {
   const api = new WebAssembly.Instance(module, {}).exports;
   api.__wasm_call_ctors?.();
   const ptr = api.blood_alloc(capacity * Float32Array.BYTES_PER_ELEMENT, 16) >>> 0;
@@ -27,6 +30,8 @@ function deploy(blue, red, seed = 1, formations = [0, 0], {desert = false, storm
   state.set(formations, 30);
   state[33] = Number(desert);
   state[34] = Number(storm);
+  state[54] = structures.length;
+  structures.forEach((record, i) => state.set(record, structuresAt + 10 * i));
   assert.equal(api.battle(ptr, capacity, 0), 0);
   assert.equal(state[25], sum(blue) + sum(red));
   assert.equal(state[26], 0);
@@ -35,6 +40,7 @@ function deploy(blue, red, seed = 1, formations = [0, 0], {desert = false, storm
     state,
     step: () => api.battle(ptr, capacity, 1),
     reset: () => api.battle(ptr, capacity, 0),
+    preview: () => api.battle(ptr, capacity, 2),
   };
 }
 
@@ -257,6 +263,148 @@ test('both earthwork types reduce damage from incoming fire', () => {
     assert.ok(protectedUnit[redSlot + 2] > open[redSlot + 2]);
     assert.ok(protectedUnit[redSlot + 2] < protectedUnit[redSlot + 3]);
   }
+});
+
+test('a deployed garrison uses distinct windows and admits neither armor nor enemies', () => {
+  const {state:s, preview} = deploy(platoon(8,3,3,3,3), platoon(3), 1, [0,0], {structures:[house(-50,0)]});
+  // The tank deploys first. Fill the house before bringing up the enemy.
+  for (let j=0; j<5; j++) s.set([-50,0],header+j*stride);
+  assert.equal(preview(),0);
+  assert.equal(s[shelterAt],0);
+  const occupants = [1,2,3,4].filter(j=>s[shelterAt+4*j]===1);
+  assert.equal(occupants.length,3);
+  assert.deepEqual(occupants.map(j=>s[shelterAt+4*j+1]).sort(),[0,1,2]);
+  // Leave a free window. A hostile soldier cannot share the garrison.
+  for (const j of [3,4]) s.set([-180,0],header+j*stride);
+  s.set([-50,0],header+5*stride);
+  assert.equal(preview(),0);
+  assert.equal(s[shelterAt+20],0);
+  assert.equal(s[shelterAt+12],0);
+  assert.equal(s[shelterAt+16],0);
+  assert.equal(s[header+3*stride+14],0);
+  assert.equal(s[structuresAt+8],2);
+  assert.equal(s[26],0);
+});
+
+test('riflemen shoot from shelter while buildings and trees reduce return fire', () => {
+  function exchange(structures) {
+    const {state:s,step} = deploy(platoon(3),platoon(3),1,[0,0],{structures});
+    s.set([-60,0],blueSlot);
+    s.set([60,0],redSlot);
+    s[blueSlot+6]=s[redSlot+6]=0;
+    s[29]=0;
+    step();
+    assert.equal(s[44],2);
+    assert.equal(s[blueSlot+8],1);
+    assert.ok(s[redSlot+2]<s[redSlot+3]);
+    return s;
+  }
+  const open=exchange([]), inside=exchange([house(-60,0)]), behind=exchange([tree(-60,0)]);
+  assert.equal(inside[blueSlot+14],3);
+  assert.equal(behind[blueSlot+14],4);
+  assert.ok(inside[blueSlot+2]>behind[blueSlot+2]);
+  assert.ok(behind[blueSlot+2]>open[blueSlot+2]);
+  assert.ok(inside[blueSlot+2]<inside[blueSlot+3]);
+});
+
+test('riflemen detour to nearby cover and do not wait forever in distant buildings', () => {
+  for (const cover of [house,tree]) {
+    const {state:s,step} = deploy(platoon(3),platoon(0),1,[0,0],{structures:[cover(-180,40)]});
+    s.set([-225,0],blueSlot);
+    s.set([100,0],redSlot);
+    for (let i=0; i<150 && !s[shelterAt]; i++) assert.equal(step(),0);
+    assert.equal(s[shelterAt],1);
+    assert.ok(s[blueSlot+1]>0);
+  }
+  fight(platoon(3),platoon(3),42,[0,0],{structures:[house(-315,0),house(315,0)]});
+});
+
+test('tank fire breaks buildings and trees, exposing survivors until a rematch', () => {
+  for (const cover of [house,tree]) {
+    const {state:s,step,reset} = deploy(platoon(8),platoon(17),1,[0,0],{structures:[cover(40,0)]});
+    const hp=structuresAt+5, destroyed=structuresAt+7, initial=s[hp];
+    s.set([-40,0],blueSlot);
+    s.set([40,0],redSlot);
+    for (let n=0; n<3 && !s[destroyed]; n++) {
+      const before=s[hp];
+      s[blueSlot+6]=0;
+      assert.equal(step(),0);
+      assert.ok(s[hp]<before);
+    }
+    assert.equal(s[hp],0);
+    assert.equal(s[destroyed],s[26]);
+    assert.equal(step(),0);
+    assert.equal(s[redSlot+14],0);
+    assert.equal(s[shelterAt+4],0);
+    assert.equal(reset(),0);
+    assert.equal(s[hp],initial);
+    assert.equal(s[destroyed],0);
+  }
+});
+
+test('mortar rounds damage structures only on impact, even after the target leaves', () => {
+  for (const cover of [house,tree]) {
+    const {state:s,step} = deploy(platoon(18),platoon(17),1,[0,0],{structures:[cover(100,0)]});
+    const hp=structuresAt+5, destroyed=structuresAt+7;
+    s.set([-100,0],blueSlot);
+    for (let n=0; n<2 && !s[destroyed]; n++) {
+      const before=s[hp];
+      s.set([100,0],redSlot);
+      s[blueSlot+6]=0;
+      assert.equal(step(),0);
+      assert.equal(s[56],n+1);
+      s[redSlot]=350;
+      for(let i=0;i<23;i++) assert.equal(step(),0);
+      assert.equal(s[hp],before);
+      assert.equal(step(),0);
+      assert.ok(s[hp]<before);
+    }
+    assert.equal(s[hp],0);
+    assert.equal(s[destroyed],s[26]);
+    assert.equal(s[redSlot+2],s[redSlot+3]);
+  }
+});
+
+test('a roof prevents blast displacement until a direct hit brings it down', () => {
+  const {state:s,step} = deploy(platoon(18),platoon(17),1,[0,0],{structures:[house(100,0)]});
+  s.set([-100,0],blueSlot);
+  s.set([100,0],redSlot);
+  for (let round=1; round<=2; round++) {
+    s[blueSlot+6]=0;
+    for (let i=0;i<25;i++) assert.equal(step(),0);
+    assert.equal(s[58],round);
+    assert.equal(s[impulseAt+4],round===1?0:s[26]);
+    assert.equal(s[shelterAt+4],round===1?1:0);
+    assert.equal(s[structuresAt+8],round===1?1:0);
+  }
+  assert.equal(s[structuresAt+7],s[26]);
+});
+
+test('a blast throws a living guard and an earlier casualty without counting the death twice', () => {
+  const {state:s,step,reset} = deploy(platoon(0,0,8),platoon(0));
+  const fallen=header, survivor=header+stride, tank=header+2*stride;
+  s[fallen+10]=100;
+  assert.equal(step(),0);
+  assert.equal(s[27],2);
+  s.set([-10,0],fallen);
+  s.set([22,0],survivor);
+  s.set([0,0],tank);
+  s.set([0,0,2,0],mine);
+  assert.equal(step(),0);
+  for (const p of [impulseAt,impulseAt+4]) {
+    assert.equal(s[p],2);
+    assert.ok(s[p+3]>1);
+  }
+  assert.equal(s[impulseAt+8],0,'Tanks should remain grounded');
+  const end=Math.max(s[impulseAt+3],s[impulseAt+7]);
+  for (let i=0;i<end;i++) assert.equal(step(),0);
+  assert.ok(s[fallen]<-10 && s[survivor]>22);
+  assert.ok(Math.abs(s[fallen]-(-10+s[impulseAt+1]))<.001);
+  assert.equal(s[fallen+20],1);
+  assert.equal(s[27],2);
+  inspect(s);
+  assert.equal(reset(),0);
+  assert.ok(s.slice(impulseAt).every(v=>v===0));
 });
 
 test('torchbearers reach the center and both flanks in every formation', () => {

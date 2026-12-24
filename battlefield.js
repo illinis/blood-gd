@@ -180,7 +180,7 @@ function protectedAt(a) {
 
 
 function drawCondition(a,y) {
-  const sheltered=phase==='setup'?protectedAt(a):state[a.i+14]>0;
+  const sheltered=phase==='setup'?(a.shelter || protectedAt(a)):state[a.i+14]>0;
   const afraid=a.status===1;
   const x=a.sx;
   if(sheltered) {

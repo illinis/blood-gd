@@ -29,7 +29,8 @@ const sides = ['Blue','Red'];
 // Shared float offsets in src/battle.blood. Roster and unit records are
 // followed by fieldworks, terrain, mortar flights and per-unit AI state.
 const countsAt=60, header=100, stride=24, worksAt=24100, minesAt=24136;
-const shellsAt=63538, behaviorAt=67538, lengthInFloats=73538;
+const shellsAt=63538, behaviorAt=67538, structuresAt=73538, structureStride=10;
+const postsAt=74538, impulseAt=78538, lengthInFloats=82538;
 const orders=['No command','Advance','Flank','Rally'];
 const slot = j => header+j*stride;
 const rate = 30;
@@ -71,6 +72,7 @@ function deploy() {
   // Keep the starting relief stable while editing the roster.
   state[50]=137;
   syncWorks();
+  Scenery.prepare(state,isWinter());
   simulate(0);
   resetAftermath();
   Ordnance.reset();
@@ -80,13 +82,25 @@ function deploy() {
   for (let j=0;j<state[25];j++) {
     const i=slot(j), side=state[i+4], kind=state[i+5];
     const key=kind+'-'+numbers[side*kindsPerArmy+kind]++;
-    actors.push({i,brain:behaviorAt+6*j,side,kind,key,x:state[i],y:state[i+1],
+    actors.push({i,brain:behaviorAt+6*j,post:postsAt+4*j,impulse:impulseAt+4*j,side,kind,key,x:state[i],y:state[i+1],
       dir:side?-1:1,view:0,moving:false,cowering:false,wound:0,status:0});
   }
   restorePositions();
+  previewShelters();
   Front.reset();
   setPhase('setup');
   Camera.fit();
+}
+
+function readShelter(a) {
+  const id=state[a.post];
+  a.shelter=id?structuresAt+(id-1)*structureStride:0;
+  a.window=state[a.post+1];
+}
+
+function previewShelters() {
+  simulate(2);
+  for(const a of actors) readShelter(a);
 }
 
 function setPhase(next) {
@@ -167,7 +181,7 @@ function step() {
   let hit=false, shot=false;
   for (const actor of actors) {
     const {i,kind}=actor, x=state[i], y=state[i+1];
-    if(actor.status>=4) continue;
+    readShelter(actor);
     const dx=x-actor.x,dy=y-actor.y;
     actor.moving=Math.abs(dx)+Math.abs(dy)>.14;
     actor.x=x; actor.y=y;
@@ -216,14 +230,15 @@ function project(x,y) {
 }
 
 function arrow(actor,tick) {
-  const {i,sx,sy,kind}=actor;
+  const {i,kind}=actor;
   if (!state[i+11]) return;
   const target=actors[state[i+11]-1];
-  const dx=target.sx-sx, dy=target.sy-sy;
+  const [sx,sy]=actor.muzzle || [actor.sx,actor.sy-10];
+  const dx=target.sx-sx, dy=target.sy-10-sy;
   const p=(tick-state[i+8])/10;
   const arc=kind===4?24:100;
   const angle=Math.atan2(dy-arc*(1-2*p),dx);
-  const ax=sx+dx*p, ay=sy-10+dy*p-arc*p*(1-p);
+  const ax=sx+dx*p, ay=sy+dy*p-arc*p*(1-p);
   if(kind===9) {
     for(let n=5;n>=0;n--) {
       const d=n<2?4:2;
@@ -246,14 +261,15 @@ function tracer(a,tick) {
   const target=actors[a.aim];
   if(!target) return;
   const miss=state[a.i+17]===state[a.i+8];
-  const dx=target.sx-a.sx, dy=target.sy-a.sy+(miss?24:0);
+  const [sx,sy]=a.muzzle || [a.sx+a.dir*10,a.sy-12];
+  const dx=target.sx-sx, dy=target.sy-sy-10+(miss?24:0);
   if(rail || pulse) {
     ctx.save();
     ctx.globalCompositeOperation='lighter';
     ctx.globalAlpha=1-age/(rail?5:3);
     ctx.beginPath();
-    ctx.moveTo(a.sx+a.dir*11,a.sy-13);
-    ctx.lineTo(a.sx+dx,a.sy+dy-10);
+    ctx.moveTo(sx,sy);
+    ctx.lineTo(sx+dx,sy+dy);
     ctx.lineWidth=rail?5:3;
     ctx.strokeStyle=rail?'#5bd8ff41':'#ff602042';
     ctx.stroke();
@@ -266,14 +282,12 @@ function tracer(a,tick) {
   if(!magic) {
     // A short streak crosses the intervening ground over three ticks.
     const from=age/3, to=from+.30;
-    const x=a.sx+a.dir*10,y=a.sy-12;
-    const vx=dx-a.dir*10,vy=dy+2;
     ctx.save();
     ctx.globalCompositeOperation='lighter';
-    if(age===0) Ordnance.muzzle(ctx,x,y,a.kind===8 || a.kind===11);
+    if(age===0) Ordnance.muzzle(ctx,sx,sy,a.kind===8 || a.kind===11);
     ctx.beginPath();
-    ctx.moveTo(x+from*vx,y+from*vy);
-    ctx.lineTo(x+to*vx,y+to*vy);
+    ctx.moveTo(sx+from*dx,sy+from*dy);
+    ctx.lineTo(sx+to*dx,sy+to*dy);
     ctx.lineWidth=3;
     ctx.strokeStyle='#ff78132e';
     ctx.stroke();
@@ -281,7 +295,7 @@ function tracer(a,tick) {
     ctx.strokeStyle='#ffc16ed6';
     ctx.stroke();
     ctx.fillStyle='#fff3ba';
-    ctx.fillRect(Math.round(x+to*vx),Math.round(y+to*vy),2,1);
+    ctx.fillRect(Math.round(sx+to*dx),Math.round(sy+to*dy),2,1);
     ctx.restore();
     return;
   }
@@ -289,7 +303,7 @@ function tracer(a,tick) {
   for (let i=0;i<n;i++) {
     const p=i/n;
     const noise=Math.sin(i*.48+tick)*Math.sin(p*3.14)*4;
-    const x=Math.round(a.sx+dx*p+noise),y=Math.round(a.sy+dy*p-11+noise);
+    const x=Math.round(sx+dx*p+noise),y=Math.round(sy+dy*p+noise);
     ctx.fillStyle='#1ab7ff73'; ctx.fillRect(x-1,y-1,3,3);
     ctx.fillStyle='#d7ffff'; ctx.fillRect(x,y,2,1);
   }
@@ -322,25 +336,33 @@ function draw() {
   if(state[33]) Terrain.draw(ctx,state,cx,cy,portrait);
   Front.tracks(ctx,snow,portrait);
   for (const a of actors) {
-    const [x,y]=screenAt(a.x,a.y);
-    a.sx=Math.round(x);
-    a.sy=Math.round(y);
     const [dx,dy]=project(a.dx??(a.side?-10:10),a.dy??0);
     if (Math.abs(dx)>1) a.dir=Math.sign(dx);
     a.view=Math.abs(dy)>Math.abs(dx)*.61?Math.sign(dy):0;
+    // Use the occupied window for picking, incoming fire and tracking.
+    // The character's ground position stays in Blood for movement and cover.
+    a.muzzle=Scenery.windowAt(a);
+    if(a.muzzle) {
+      a.sx=a.muzzle[0]-8*a.dir;
+      a.sy=a.muzzle[1]+8;
+    } else {
+      const [x,y]=blastPosition(a,fxTick);
+      a.sx=Math.round(x);
+      a.sy=Math.round(y);
+    }
   }
-  if(state[33] || snow) Scenery.draw(ctx,state,snow,portrait);
+  const live=actors.filter(a=>state[a.i+2]>0 && !a.muzzle && !airborne(a,fxTick) &&
+    a.sx>=-140 && a.sx<=canvas.width+140 && a.sy>=-140 && a.sy<=canvas.height+140).sort((a,b)=>a.sy-b.sy);
   Ordnance.ground(ctx,fxTick);
   Cover.draw(ctx,state,screenAt,ghost?.type===3?null:ghost);
+  if(state[33] || snow) Scenery.draw(ctx,state,snow,portrait,fxTick,live);
   if(ghost?.type===3) drawMinePreview(ghost);
   if(state[36]) {
     // Leave the uniforms a little brighter than the ground in moonlight.
     ctx.fillStyle='rgba(3,10,35,'+state[36]*.59+')';
     ctx.fillRect(0,0,canvas.width,canvas.height);
   }
-  drawAftermath(tick);
-  const live=actors.filter(a=>state[a.i+2]>0 && a.sx>=-140 && a.sx<=canvas.width+140 &&
-    a.sy>=-140 && a.sy<=canvas.height+140).sort((a,b)=>a.sy-b.sy);
+  drawAftermath(fxTick);
   const clock=reduceMotion?0:displayTime;
   Lighting.prepare(live,clock,state[36],state,portrait);
   Lighting.ground(ctx);
@@ -385,6 +407,7 @@ function draw() {
     if(!tracked && (phase==='setup' || phase==='paused')) drawCondition(a,h-1);
   }
   Lighting.glow(ctx);
+  drawAirborne(fxTick);
   if(Camera.target) {
     const a=Camera.target, x=a.sx;
     const h=a.sy-(a.status===2?15:largeUnit(a.kind) || a.kind===12?34:27);

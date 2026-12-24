@@ -1,0 +1,144 @@
+namespace skirmish
+
+// 100 map objects: type (3 wall, 4 trunk), x, y, footprint radius,
+// capacity, health, last impact, collapse tick, occupancy and team + 1.
+// Each soldier keeps a one-based object ID, a window number and a route.
+priv fn structure(n: u64) -> u64 { 73538 + n * 10 }
+priv fn post(j: u64) -> u64 { 74538 + j * 4 }
+
+priv fn infantry(kind: u64) -> bool {
+    human(kind) && kind != 2 && kind != 5
+}
+
+priv fn usable(kind: u64, building: bool) -> bool {
+    infantry(kind) && (!building || (kind != 0 && kind != 12 && kind != 18))
+}
+
+priv fn reset_structures(mut s: [f32]) {
+    for n in 0..s[54].to_u64() {
+        let p = structure(n)
+        s[p + 5] = if s[p] == 3.0 { 90.0f32 } else { 32.0f32 }
+        for k in 6..10u64 { s[p + k] = 0.0 }
+    }
+    for k in 74538..82538u64 { s[k] = 0.0 }
+}
+
+priv fn admits(s: [f32], p: u64, team: f32) -> bool {
+    s[p + 5] > 0.0 && s[p + 8] < s[p + 4] && (s[p + 9] == 0.0 || s[p + 9] == team + 1.0f32)
+}
+
+// Rebuild occupancy from a single snapshot. Incumbents keep their windows
+// when someone else leaves. Only then may reinforcements take vacant seats.
+priv fn occupy(mut s: [f32]) {
+    let count = s[54].to_u64()
+    if count == 0 { return }
+    let seats = [0u32; 100]
+    for n in 0..count {
+        let p = structure(n)
+        s[p + 8] = 0.0
+        s[p + 9] = 0.0
+    }
+    for pass in 0..2u64 {
+        for j in 0..s[25].to_u64() {
+            let h = post(j)
+            let old = s[h].to_u64()
+            if (pass == 0 && old == 0) || (pass == 1 && old != 0) { continue }
+            let i = slot(j)
+            let kind = s[i + 5].to_u64()
+            s[h] = 0.0
+            if s[i + 2] <= 0.0 || s[i + 16] == 2.0 || !infantry(kind) || in_flight(s, j) { continue }
+            let first = if pass == 0 { old - 1 } else { 0u64 }
+            let last = if pass == 0 { old } else { count }
+            for n in first..last {
+                let p = structure(n)
+                let dx = s[i] - s[p + 1]
+                let dy = s[i + 1] - s[p + 2]
+                if dx * dx + dy * dy > s[p + 3] * s[p + 3] { continue }
+                if !usable(kind, s[p] == 3.0) || !admits(s, p, s[i + 4]) { continue }
+                let window = if pass == 0 { s[h + 1].to_u32() } else { 0u32 }
+                while (seats[n] & (1u32 << window)) != 0 { window += 1 }
+                seats[n] = seats[n] | (1u32 << window)
+                s[h] = (n + 1).to_f32()
+                s[h + 1] = window.to_f32()
+                s[p + 8] += 1.0
+                s[p + 9] = s[i + 4] + 1.0f32
+                s[i + 14] = s[p]
+                break
+            }
+        }
+    }
+}
+
+// Reserve at most one approaching soldier for each free place. Reconsider
+// the route each tick: a moving target or lost roof may change the choice.
+priv fn approach_cover(mut s: [f32], j: u64, target: u64, reach: f32, mut routes: [u32]) -> bool {
+    let i = slot(j)
+    let h = post(j)
+    let kind = s[i + 5].to_u64()
+    if s[54] == 0.0 || s[h] != 0.0 || reach <= 40.0 || !infantry(kind) { return false }
+    let x = s[i]
+    let y = s[i + 1]
+    let fx = s[target] - x
+    let fy = s[target + 1] - y
+    let range = std.f32.sqrt(fx * fx + fy * fy)
+    if range < 42.0 { return false }
+    let best = 20000.0f32
+    let choice = 0u64
+    for n in 0..s[54].to_u64() {
+        let p = structure(n)
+        let dx = s[p + 1] - x
+        let dy = s[p + 2] - y
+        let d2 = dx * dx + dy * dy
+        if d2 > 11664.0 || !admits(s, p, s[i + 4]) { continue }
+        if routes[n].to_f32() + s[p + 8] >= s[p + 4] { continue }
+        let building = s[p] == 3.0
+        if !usable(kind, building) { continue }
+        // Don't abandon a prepared trench for a tree or detour away
+        // from contact. After the opening, insist on a viable firing lane.
+        if s[i + 14] > 0.0 && !building { continue }
+        if dx * fx + dy * fy < -16.0f32 * range { continue }
+        let ux = fx - dx
+        let uy = fy - dy
+        if (s[26] > 240.0 || range <= reach) && ux * ux + uy * uy > reach * reach { continue }
+        let score = d2 * if building { 0.65f32 } else { 1.0f32 }
+        if s[h + 2] == (n + 1).to_f32() { score *= 0.6 }
+        if score < best {
+            best = score
+            choice = n + 1
+        }
+    }
+    s[h + 2] = choice.to_f32()
+    if choice == 0 { return false }
+    routes[choice - 1] += 1
+    true
+}
+
+// Apply damage to the footprint rather than just the centre. A mortar may
+// catch several objects or flatten an empty position before a squad enters.
+priv fn bombard(mut s: [f32], x: f32, y: f32, radius: f32, damage: f32) {
+    for n in 0..s[54].to_u64() {
+        let p = structure(n)
+        if s[p + 5] <= 0.0 { continue }
+        let dx = x - s[p + 1]
+        let dy = y - s[p + 2]
+        let d = std.f32.max(0.0f32, std.f32.sqrt(dx * dx + dy * dy) - s[p + 3])
+        if d >= radius { continue }
+        s[p + 5] = std.f32.max(0.0f32, s[p + 5] - damage * (1.0f32 - d / radius))
+        s[p + 6] = s[26]
+        if s[p + 5] == 0.0 { s[p + 7] = s[26] }
+    }
+}
+
+// Everyone firing in this tick saw the same protection. Release occupants
+// together after the volley, including soldiers who fell or were thrown.
+priv fn leave_cover(mut s: [f32], j: u64) {
+    let h = post(j)
+    if s[h] == 0.0 { return }
+    let i = slot(j)
+    let p = structure(s[h].to_u64() - 1)
+    if s[p + 5] > 0.0 && s[i + 2] > 0.0 && s[i + 16] != 2.0 && !in_flight(s, j) { return }
+    s[p + 8] -= 1.0
+    if s[p + 8] == 0.0 { s[p + 9] = 0.0 }
+    s[h] = 0.0
+    s[i + 14] = 0.0
+}

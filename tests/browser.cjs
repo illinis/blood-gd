@@ -65,8 +65,35 @@ test('deploy, pan, follow, fight and reset on desktop and touch', async t => {
   assert.equal(await trenches(),0);
   await click('#reset');
   assert.equal(await trenches(),10);
+  // Select the front building by its projected roof, then follow the
+  // rifleman through a window. A drag to a canopy targets the trunk.
+  const shooter = () => page.evaluate(()=>{
+    const a=actors.find(a=>a.side===0 && a.kind===3 && !a.shelter);
+    return [a.sx*innerWidth/canvas.width,(a.sy-10)*innerHeight/canvas.height];
+  });
+  const post = type => page.evaluate(kind=>{
+    let p=structuresAt;
+    while(p<structuresAt+state[54]*structureStride && (state[p]!==kind || state[p+1]>=0)) p+=structureStride;
+    const [x,y]=screenAt(state[p+1],state[p+2]);
+    return [x*innerWidth/canvas.width,(y-20)*innerHeight/canvas.height];
+  },type);
+  await page.mouse.click(...await shooter());
+  await page.mouse.click(...await post(3));
+  await page.waitForFunction(()=>actors.some(a=>a.side===0 && a.kind===3 && a.muzzle));
+  const [x,y]=await shooter(),[tx,ty]=await post(4);
+  await drag([x,y],tx-x,ty-y);
+  assert.ok(await page.evaluate(()=>actors.some(a=>a.side===0 && a.kind===3 && state[a.i+14]===4)));
   await click('#start');
   await page.waitForFunction(()=>state[26]>8);
+  await key('Space');
+  const windowPoint=await page.evaluate(()=>{
+    const a=actors.find(a=>a.side===0 && a.muzzle);
+    return [a.sx*innerWidth/canvas.width,(a.sy-10)*innerHeight/canvas.height];
+  });
+  await page.mouse.click(...windowPoint);
+  await page.waitForFunction(()=>Camera.target?.muzzle && Math.abs(Camera.target.sx-canvas.width/2)<=2);
+  await click('#reset');
+  assert.ok(await page.evaluate(()=>actors.some(a=>a.side===0 && a.shelter)));
   await click('#reset');
   await chooseMap('desert');
   assert.equal(await trenches(),0);

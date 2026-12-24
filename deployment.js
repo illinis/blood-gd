@@ -252,12 +252,26 @@ function clearSelection() {
   if(drag) {
     for(const {actor,x,y} of drag.initial) coord(actor,x,y);
     drag=null;
+    previewShelters();
     anchorFlags();
   }
   select([]);
 }
 
-function finishMove(dx,dy) {
+// Resolve a click on the visible wall or canopy before unprojecting the
+// ground behind it. An elevated roof may be many ground units from its base.
+function shelterDrop(p) {
+  if(selection.length!==1) return 0;
+  const a=selection[0], post=Scenery.pick(p,a.side);
+  if(!post || !Scenery.eligible(a.kind,state[post])) return 0;
+  return state[post+8]<state[post+4] || a.shelter===post ? post : 0;
+}
+
+function finishMove(dx,dy,post=0) {
+  if(post) {
+    dx=state[post+1]-selection[0].x;
+    dy=state[post+2]-selection[0].y;
+  }
   const others=actors.filter(a=>a.side===selection[0].side && !selection.includes(a));
   const offset=freeOffset(selection,others,dx,dy);
   if(offset) {
@@ -269,6 +283,7 @@ function finishMove(dx,dy) {
     updateHUD();
     tone(365);
   }
+  previewShelters();
   clearSelection();
 }
 
@@ -303,10 +318,11 @@ function beginMove(e) {
   if(building) { placeWork(p); return; }
   const hit=pick(p,e.shiftKey);
   if(selection.length && !hit.some(a=>selection.includes(a))) {
-    if((p.x>0)!==!!selection[0].side) { clearSelection(); return; }
+    const post=shelterDrop(p);
+    if(!post && (p.x>0)!==!!selection[0].side) { clearSelection(); return; }
     const x=selection.reduce((sum,a)=>sum+a.x,0)/selection.length;
     const y=selection.reduce((sum,a)=>sum+a.y,0)/selection.length;
-    finishMove(p.x-x,p.y-y);
+    finishMove(p.x-x,p.y-y,post);
     return;
   }
   if(!hit.length) return;
@@ -319,6 +335,10 @@ function previewMove(e) {
   if(phase!=='setup') return;
   const p=point(e);
   if(building) { previewWork(p); return; }
+  if(selection.length===1) {
+    const post=shelterDrop(p);
+    $('#hint span').textContent=post?(state[post]===3?'Enter building':'Take tree cover'):'Pick a destination';
+  }
   if(!drag) {
     if(!selection.length && e.pointerType!=='touch') {
       hovering=pick(p,e.shiftKey);
@@ -331,7 +351,10 @@ function previewMove(e) {
   drag.moved=true;
   canvas.style.cursor='grabbing';
   const offset=constrain(drag.initial,p.x-drag.p.x,p.y-drag.p.y);
-  for(const {actor,x,y} of drag.initial) coord(actor,x+offset.x,y+offset.y);
+  for(const {actor,x,y} of drag.initial) {
+    actor.shelter=0;
+    coord(actor,x+offset.x,y+offset.y);
+  }
   anchorFlags();
 }
 
@@ -341,7 +364,7 @@ function endMove(e) {
   const dx=selection[0].x-initial[0].x, dy=selection[0].y-initial[0].y;
   for(const {actor,x,y} of initial) coord(actor,x,y);
   drag=null;
-  if(moved) finishMove(dx,dy);
+  if(moved) finishMove(dx,dy,shelterDrop(point(e)));
 }
 
 function drawSelection() {
